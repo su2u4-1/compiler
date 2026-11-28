@@ -3,9 +3,23 @@
 
 #include <float.h>
 #include <limits.h>
-#include <stdint.h>
 
 // TODO: this is a placeholder for target-specific definitions. In a real implementation, these would be determined based on the target architecture and platform.
+
+// Supported targets only:
+// - integer: at most 64 bits, 2's complement
+// - float: IEEE 754 binary32 (float) and binary64 (double)
+// - long double: one of IEEE 754 binary64, x87 80-bit extended, IEEE 754 binary128
+
+// 1: IEEE 754 binary64, 2: x87 80-bit extended, 3: IEEE 754 binary128
+#define LONG_DOUBLE_MODE 2
+
+#define TARGET_FLT_MANT_DIG 24
+#define TARGET_FLT_MAX_EXP 128
+#define TARGET_DOUBLE_MANT_DIG 53
+#define TARGET_DOUBLE_MAX_EXP 1024
+#define TARGET_LONG_DOUBLE_MANT_DIG 64
+#define TARGET_LONG_DOUBLE_MAX_EXP 16384
 
 #define CHAR_IS_SIGNED ((char)-1 < 0)
 #define normalize_char(c, count) ((count) == 1 ? (CHAR_IS_SIGNED ? (int)(signed char)(c) : (int)(unsigned char)(c)) : (int)(c))
@@ -88,19 +102,8 @@
 #define TARGET_MAXINT_MIN TARGET_LONG_LONG_MIN
 #define TARGET_MAXUINT_MAX TARGET_UNSIGNED_LONG_LONG_MAX
 #define TARGET_MAXUINT_MIN TARGET_UNSIGNED_LONG_LONG_MIN
-_Static_assert(sizeof(uintmax_t) * CHAR_BIT >= TARGET_MAXINT_BITS, "host uintmax_t is narrower than target intmax_t");
 
 #define TARGET_PTRDIFF_MAX (TARGET_UMAX_OF_SIZE(POINTER_SIZE) >> 1)
-
-#define TARGET_FLT_MANT_DIG 24
-#define TARGET_FLT_MAX_EXP 128
-#define TARGET_DBL_MANT_DIG 53
-#define TARGET_DBL_MAX_EXP 1024
-#define TARGET_LDBL_MANT_DIG 64
-#define TARGET_LDBL_MAX_EXP 16384
-_Static_assert(FLT_MANT_DIG == TARGET_FLT_MANT_DIG && FLT_MAX_EXP == TARGET_FLT_MAX_EXP, "host float format differs from target");
-_Static_assert(DBL_MANT_DIG == TARGET_DBL_MANT_DIG && DBL_MAX_EXP == TARGET_DBL_MAX_EXP, "host double format differs from target");
-_Static_assert(LDBL_MANT_DIG == TARGET_LDBL_MANT_DIG && LDBL_MAX_EXP == TARGET_LDBL_MAX_EXP, "host long double format differs from target");
 
 #include <complex.h>
 #ifdef __STDC_NO_COMPLEX__

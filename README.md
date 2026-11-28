@@ -6,7 +6,7 @@
 - 平台: windows 11
     - linux 目前有稍微測試過了，應該是沒問題
 
-> 下文所有`"目前"`都帶入這個時間: 2026/11/16 21:56
+> 下文所有`"目前"`都帶入這個時間: 2026/11/28 23:22
 
 - 編譯腳本在`./build.bat`，直接執行後應該會建立一個`./build`資料夾，裡面有個`./build/program.exe`
 - 執行的話跑`./run.bat <other args>`，會自動把參數傳進去執行
@@ -41,3 +41,6 @@
 
 - 目前增加了 runall.bat，會拿所有參數去跑 ./src 的所有檔案，跑之前記得 ./build.bat 過一遍
 - runall 的結果在 ./test， ./temp_header_for_test 是為了讓檔案過 parser 而寫的，暫時沒法過語意檢查
+
+- semantic 檢查正在寫，中間跑去寫 target.h 來定義一些會用到的
+- target.h 寫完後跑去寫 target_value，負責做一些只依賴 target.h 而不依賴 host 的運算，幾乎都是 Claude 寫的
