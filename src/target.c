@@ -1,15 +1,20 @@
-#include "target_value.h"
+#include "target.h"
 
 #include <assert.h>
 #include <math.h>
-#include <stddef.h>
-
-#include "lib.h"
-#include "target.h"
+#include <stdio.h>
+#include <stdlib.h>
 
 // Supported only:
 // - integer: 1..64 bits, 2's complement
 // - float: IEEE 754 binary32 (32 bits), IEEE 754 binary64 (64 bits), x87 80-bit extended (80 bits, explicit integer bit), IEEE 754 binary128 (128 bits)
+
+int hex_digit_value(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
 
 #define check_int(a) assert((a).count_of_bits >= 1 && (a).count_of_bits <= 64)
 #define check_float(a) assert(float_is_valid(a))
@@ -64,7 +69,8 @@ Integer intmax_to_integer(intmax_t v, uint8_t count_of_bits, TVStatus* status) {
 }
 uintmax_t integer_to_uintmax(Integer v, TVStatus* status) {
     check_int(v);
-    if (!v.is_unsigned && v.value > (uint64_t)TARGET_MAXINT_MAX) {
+    if (status) *status = TV_OK;
+    if (!v.is_unsigned && v.value > (uint64_t)INT64_MAX) {
         if (status) *status = TV_OVERFLOW;
         return 0;
     }
@@ -72,7 +78,8 @@ uintmax_t integer_to_uintmax(Integer v, TVStatus* status) {
 }
 intmax_t integer_to_intmax(Integer v, TVStatus* status) {
     check_int(v);
-    if (v.is_unsigned && v.value > (uint64_t)TARGET_MAXINT_MAX) {
+    if (status) *status = TV_OK;
+    if (v.is_unsigned && v.value > (uint64_t)INT64_MAX) {
         if (status) *status = TV_OVERFLOW;
         return 0;
     }
@@ -281,20 +288,25 @@ static U128 u64_mul(uint64_t a, uint64_t b) {
     uint64_t mid = (p00 >> 32) + (p01 & UINT32_MAX) + (p10 & UINT32_MAX);
     return (U128){.hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32), .lo = (mid << 32) | (p00 & UINT32_MAX)};
 }
+static U128 float_mant(Float a, int* e) {
+    *e = (a.exp == 0 ? 1 : (int)a.exp) - float_bias[a.kind] - (float_precision[a.kind] - 1);
+    return (U128){.hi = a.hi, .lo = a.lo};
+}
+static Float float_special(Float fmt, unsigned flag, bool sign) {
+    fmt.lo = fmt.hi = 0;
+    fmt.exp = 0;
+    fmt.flag = flag;
+    fmt.sign = sign;
+    return fmt;
+}
+
 static Float float_pack(Float fmt, bool sign, U128 mant, int exp, bool sticky, TVStatus* status) {
     int p = float_precision[fmt.kind];
     int bias = float_bias[fmt.kind];
     int exp_max = (1 << float_exp_bits[fmt.kind]) - 1;
-    Float r = fmt;
-    r.lo = r.hi = 0;
-    r.exp = 0;
-    r.flag = TV_FLOAT_NORMAL;
-    r.sign = sign;
+    Float r = float_special(fmt, TV_FLOAT_NORMAL, sign);
     if (status) *status = TV_OK;
-    if (u128_is_zero(mant)) {
-        if (sticky && status) *status = TV_FLOAT_UNDERFLOW;
-        return r;
-    }
+    if (u128_is_zero(mant)) return r;
     int lead = exp + u128_len(mant) - 1;
     int q_min = (1 - bias) - (p - 1);
     int q = lead - (p - 1);
@@ -303,7 +315,7 @@ static Float float_pack(Float fmt, bool sign, U128 mant, int exp, bool sticky, T
     if (q > exp) {
         int shift = q - exp;
         m = u128_shr(mant, shift);
-        bool round = shift <= 128 && (u128_shr(mant, shift - 1).lo & 1) != 0;
+        bool round = (u128_shr(mant, shift - 1).lo & 1) != 0;
         bool rest = sticky || u128_low_nonzero(mant, shift - 1);
         if (round && (rest || (m.lo & 1) != 0)) m = u128_add(m, (U128){.hi = 0, .lo = 1});
         if (u128_is_zero(m)) {
@@ -314,8 +326,10 @@ static Float float_pack(Float fmt, bool sign, U128 mant, int exp, bool sticky, T
             m = u128_shr(m, 1);
             q++;
         }
-    } else
+    } else {
+        assert(!sticky);
         m = u128_shl(mant, exp - q);
+    }
     lead = q + u128_len(m) - 1;
     if (lead - q == p - 1) {
         if (lead + bias >= exp_max) {
@@ -330,43 +344,34 @@ static Float float_pack(Float fmt, bool sign, U128 mant, int exp, bool sticky, T
     check_float(r);
     return r;
 }
-static U128 float_mant(Float a, int* e) {
-    *e = (a.exp == 0 ? 1 : (int)a.exp) - float_bias[a.kind] - (float_precision[a.kind] - 1);
-    return (U128){.hi = a.hi, .lo = a.lo};
-}
-static Float float_special(Float fmt, unsigned flag, bool sign) {
-    fmt.lo = fmt.hi = 0;
-    fmt.exp = 0;
-    fmt.flag = flag;
-    fmt.sign = sign;
-    return fmt;
-}
-
 Float long_double_to_float(long double v, uint8_t count_of_bits, TVStatus* status) {
     Float fmt = float_format(count_of_bits);
     bool sign = signbit(v) != 0;
     if (isnan(v) || isinf(v)) {
         if (status) *status = TV_OK;
-        fmt.flag = isnan(v) ? TV_FLOAT_NAN : TV_FLOAT_INF;
-        fmt.sign = sign;
-        return fmt;
+        return float_special(fmt, isnan(v) ? TV_FLOAT_NAN : TV_FLOAT_INF, sign);
     }
     int e = 0;
-    long double m = frexpl(fabsl(v), &e);
-    long double scaled = ldexpl(m, 64);
-    uint64_t mant = (uint64_t)scaled;
-    bool sticky = scaled > (long double)mant;
-    return float_pack(fmt, sign, (U128){.hi = 0, .lo = mant}, e - 64, sticky, status);
+    long double m = ldexpl(frexpl(fabsl(v), &e), 64);
+    uint64_t hi = (uint64_t)m;
+    m = ldexpl(m - (long double)hi, 64);
+    uint64_t lo = (uint64_t)m;
+    bool sticky = m > (long double)lo;
+    return float_pack(fmt, sign, (U128){.hi = hi, .lo = lo}, e - 128, sticky, status);
 }
 long double float_to_long_double(Float a, TVStatus* status) {
     check_float(a);
     if (status) *status = TV_OK;
     if (a.flag == TV_FLOAT_NAN) return copysignl(nanl(""), a.sign ? -1.0L : 1.0L);
-    if (a.flag == TV_FLOAT_INF) return a.sign ? -HUGE_VALL : HUGE_VALL;
-    int e = (a.exp == 0 ? 1 : (int)a.exp) - float_bias[a.kind] - (float_precision[a.kind] - 1);
-    long double r = ldexpl((long double)a.hi, e + 64) + ldexpl((long double)a.lo, e);
-    if (status && isinf(r)) *status = TV_FLOAT_OUT_OF_RANGE;
-    if (status && fpclassify(r) == FP_ZERO && (a.hi | a.lo) != 0) *status = TV_FLOAT_UNDERFLOW;
+    Float f = float_cast(a, LDBL_MANT_DIG <= 53 ? 64 : (LDBL_MANT_DIG <= 64 ? 80 : 128));
+    if (f.flag == TV_FLOAT_INF) {
+        if (status && a.flag != TV_FLOAT_INF) *status = TV_FLOAT_OUT_OF_RANGE;
+        return a.sign ? -HUGE_VALL : HUGE_VALL;
+    }
+    if (status && float_is_zero(f) && !float_is_zero(a)) *status = TV_FLOAT_UNDERFLOW;
+    int e;
+    U128 m = float_mant(f, &e);
+    long double r = ldexpl((long double)m.hi, e + 64) + ldexpl((long double)m.lo, e);
     return a.sign ? -r : r;
 }
 
@@ -418,7 +423,7 @@ Float float_mul(Float a, Float b) {
     if (a.flag == TV_FLOAT_NAN) return a;
     if (b.flag == TV_FLOAT_NAN) return b;
     bool sign = a.sign != b.sign;
-    bool za = a.flag == TV_FLOAT_NORMAL && float_is_zero(a), zb = b.flag == TV_FLOAT_NORMAL && float_is_zero(b);
+    bool za = float_is_zero(a), zb = float_is_zero(b);
     if (a.flag == TV_FLOAT_INF || b.flag == TV_FLOAT_INF) {
         if (za || zb) return float_special(a, TV_FLOAT_NAN, false);
         return float_special(a, TV_FLOAT_INF, sign);
@@ -427,7 +432,7 @@ Float float_mul(Float a, Float b) {
 
     int ea, eb;
     U128 ma = float_mant(a, &ea), mb = float_mant(b, &eb);
-    uint64_t w[6] = {0};
+    uint64_t w[4] = {0};
     U128 parts[4] = {u64_mul(ma.lo, mb.lo), u64_mul(ma.lo, mb.hi), u64_mul(ma.hi, mb.lo), u64_mul(ma.hi, mb.hi)};
     int at[4] = {0, 1, 1, 2};
     for (int k = 0; k < 4; k++) {
@@ -438,11 +443,7 @@ Float float_mul(Float a, Float b) {
                 add[j] = (uint64_t)(w[i] < add[j]);
             }
     }
-    int len;
-    if (w[3] != 0)
-        len = 192;
-    else
-        len = w[2] != 0 ? 128 : 0;
+    int len = w[3] != 0 ? 192 : 128;
     for (uint64_t t = w[len / 64]; t != 0; t >>= 1) len++;
     int s = len > 128 ? len - 128 : 0, k = s / 64, n = s % 64;
     U128 r = {.lo = w[k] >> n, .hi = w[k + 1] >> n};
@@ -450,7 +451,7 @@ Float float_mul(Float a, Float b) {
         r.lo |= w[k + 1] << (64 - n);
         r.hi |= w[k + 2] << (64 - n);
     }
-    bool sticky = (n != 0 && (w[k] & (((one_u64) << n) - 1)) != 0) || (k >= 1 && w[0] != 0) || (k >= 2 && w[1] != 0);
+    bool sticky = (n != 0 && (w[k] & (((one_u64) << n) - 1)) != 0) || (k == 1 && w[0] != 0);
     return float_pack(a, sign, r, ea + eb + s, sticky, NULL);
 }
 Float float_div(Float a, Float b) {
@@ -458,7 +459,7 @@ Float float_div(Float a, Float b) {
     if (a.flag == TV_FLOAT_NAN) return a;
     if (b.flag == TV_FLOAT_NAN) return b;
     bool sign = a.sign != b.sign;
-    bool za = a.flag == TV_FLOAT_NORMAL && float_is_zero(a), zb = b.flag == TV_FLOAT_NORMAL && float_is_zero(b);
+    bool za = float_is_zero(a), zb = float_is_zero(b);
     if (a.flag == TV_FLOAT_INF) return b.flag == TV_FLOAT_INF ? float_special(a, TV_FLOAT_NAN, false) : float_special(a, TV_FLOAT_INF, sign);
     if (b.flag == TV_FLOAT_INF) return float_special(a, TV_FLOAT_NORMAL, sign);
     if (zb) return za ? float_special(a, TV_FLOAT_NAN, false) : float_special(a, TV_FLOAT_INF, sign);
@@ -492,7 +493,7 @@ Float float_neg(Float a) {
 TVCompare float_cmp(Float a, Float b) {
     check_float_ab;
     if (a.flag == TV_FLOAT_NAN || b.flag == TV_FLOAT_NAN) return TV_UNORDERED;
-    bool za = a.flag == TV_FLOAT_NORMAL && float_is_zero(a), zb = b.flag == TV_FLOAT_NORMAL && float_is_zero(b);
+    bool za = float_is_zero(a), zb = float_is_zero(b);
     if (za && zb) return TV_EQUAL;
     bool na = a.sign && !za, nb = b.sign && !zb;
     if (na != nb) return na ? TV_LESS : TV_GREATER;
@@ -627,8 +628,52 @@ Integer parse_literal_to_integer(const char* s, TVStatus* status) {
     return r;
 }
 
-Float parse_literal_to_float(const char* s, uint8_t count_of_bits, TVStatus* status) {
-    Float r = float_format(count_of_bits);
+typedef struct {
+    uint32_t* d;
+    size_t n, cap;
+} BigInt;
+static void big_trim(BigInt* b) {
+    while (b->n > 0 && b->d[b->n - 1] == 0) b->n--;
+}
+static void big_mul_add(BigInt* b, uint32_t m, uint32_t add) {
+    uint64_t carry = add;
+    for (size_t i = 0; i < b->n; i++) {
+        uint64_t t = (uint64_t)b->d[i] * m + carry;
+        b->d[i] = (uint32_t)t;
+        carry = t >> 32;
+    }
+    if (carry != 0) {
+        assert(b->n < b->cap);
+        b->d[b->n++] = (uint32_t)carry;
+    }
+}
+static long long big_bitlen(const BigInt* b) {
+    if (b->n == 0) return 0;
+    long long n = (long long)(b->n - 1) * 32;
+    for (uint32_t t = b->d[b->n - 1]; t != 0; t >>= 1) n++;
+    return n;
+}
+static void big_shl(BigInt* b, long long bits) {
+    if (b->n == 0 || bits == 0) return;
+    size_t limbs = (size_t)bits / 32;
+    unsigned r = (unsigned)bits % 32;
+    assert(b->n + limbs + 1 <= b->cap);
+    b->d[b->n + limbs] = 0;
+    for (size_t i = b->n; i-- > 0;) {
+        uint64_t v = (uint64_t)b->d[i] << r;
+        b->d[i + limbs + 1] |= (uint32_t)(v >> 32);
+        b->d[i + limbs] = (uint32_t)v;
+    }
+    for (size_t i = 0; i < limbs; i++) b->d[i] = 0;
+    b->n += limbs + 1;
+    big_trim(b);
+}
+
+static const size_t MAX_DIGITS = 12000;
+static const long long QUOTIENT_BITS = 120;
+
+Float parse_literal_to_float(const char* s, TVStatus* status) {
+    Float r = float_format(DOUBLE_SIZE * 8);
     if (status) *status = TV_INVALID_LITERAL;
 
     bool is_hex = s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
@@ -657,32 +702,25 @@ Float parse_literal_to_float(const char* s, uint8_t count_of_bits, TVStatus* sta
     }
     if (is_hex ? !has_exp : !has_point && !has_exp) return r;
 
-    int expected_bits = 64;
+    uint8_t bits = DOUBLE_SIZE * 8;
     if (s[i] == 'f' || s[i] == 'F') {
-        expected_bits = 32;
+        bits = FLOAT_SIZE * 8;
         i++;
     } else if (s[i] == 'l' || s[i] == 'L') {
-#if LONG_DOUBLE_MODE == 1
-        expected_bits = 64;
-#elif LONG_DOUBLE_MODE == 2
-        expected_bits = 80;
-#elif LONG_DOUBLE_MODE == 3
-        expected_bits = 128;
-#else
-#error "unsupported LONG_DOUBLE_MODE"
-#endif
+        bits = LONG_DOUBLE_BITS;
         i++;
     }
     if (s[i] != '\0') return r;
+    r = float_format(bits);
 
     TVStatus st = TV_OK;
+#define DIGIT_CHAR(k) s[(k) < int_len ? int_begin + (k) : frac_begin + (k) - int_len]
     if (is_hex) {
         U128 m = {.hi = 0, .lo = 0};
         long long e = exp10;
         bool sticky = false;
         for (size_t k = 0; k < int_len + frac_len; k++) {
-            size_t pos = k < int_len ? int_begin + k : frac_begin + k - int_len;
-            int d = hex_digit_value(s[pos]);
+            int d = hex_digit_value(DIGIT_CHAR(k));
             if ((m.hi >> 56) == 0) {
                 m = u128_shl(m, 4);
                 m.lo |= (uint64_t)d;
@@ -696,55 +734,84 @@ Float parse_literal_to_float(const char* s, uint8_t count_of_bits, TVStatus* sta
         if (e < -2000000) e = -2000000;
         r = float_pack(r, false, m, (int)e, sticky, &st);
     } else {
-        Float w = float_format(128);
-        U128 d = {.hi = 0, .lo = 0};
-        long long e = exp10 - (long long)frac_len;
-        bool sticky = false;
-        for (size_t k = 0; k < int_len + frac_len; k++) {
-            size_t pos = k < int_len ? int_begin + k : frac_begin + k - int_len;
-            uint64_t digit = (uint64_t)(s[pos] - '0');
-            if ((d.hi >> 59) != 0) {
-                sticky = sticky || digit != 0;
-                e++;
-            } else
-                d = u128_add(u128_add(u128_shl(d, 3), u128_shl(d, 1)), (U128){.hi = 0, .lo = digit});
+        size_t total = int_len + frac_len, first = 0, last = total;
+        while (first < total && DIGIT_CHAR(first) == '0') first++;
+        while (last > first && DIGIT_CHAR(last - 1) == '0') last--;
+        size_t nd = last - first;
+        long long e = nd == 0 ? 0 : exp10 - (long long)frac_len + (long long)(total - last);
+        static const int exact_pow10[] = {[FLOAT_KIND_32] = 10, [FLOAT_KIND_64] = 22, [FLOAT_KIND_80] = 27, [FLOAT_KIND_128] = 48};
+        long long abs_e = e < 0 ? -e : e;
+        U128 D = {.hi = 0, .lo = 0};
+        bool fast = nd <= 38 && abs_e <= exact_pow10[r.kind];
+        for (size_t k = first; fast && k < last; k++)
+            D = u128_add(u128_add(u128_shl(D, 3), u128_shl(D, 1)), (U128){.hi = 0, .lo = (uint64_t)(DIGIT_CHAR(k) - '0')});
+        fast = fast && u128_len(D) <= float_precision[r.kind];
+        bool dropped = nd > MAX_DIGITS;
+        if (dropped) {
+            e += (long long)(nd - MAX_DIGITS) - 1;
+            last = first + MAX_DIGITS;
+            nd = MAX_DIGITS + 1;
         }
-        if (u128_is_zero(d)) {
-            if (status) *status = expected_bits == count_of_bits ? TV_OK : TV_LITERAL_SIZE_MISMATCH;
-            return r;
-        }
-        if (e > 10000) e = 10000;
-        if (e < -10000) e = -10000;
-
-        Float v = float_pack(w, false, d, 0, sticky, NULL);
-        Float one = float_pack(w, false, (U128){.hi = 0, .lo = 1}, 0, false, NULL);
-        Float ten = float_pack(w, false, (U128){.hi = 0, .lo = 10}, 0, false, NULL);
-        long long k = e < 0 ? -e : e;
-        while (k > 0) {
-            int c = k > 4096 ? 4096 : (int)k;
-            Float p = one, sq = ten;
-            for (int b = c; b != 0; b >>= 1) {
-                if (b & 1) p = float_mul(p, sq);
-                sq = float_mul(sq, sq);
-            }
-            if (e < 0)
-                v = float_div(v, p);
-            else
-                v = float_mul(v, p);
-            k -= c;
-        }
-
-        if (v.flag == TV_FLOAT_INF) {
+        long long mag10 = e + (long long)nd;
+        if (fast) {
+            U128 p5 = {.hi = 0, .lo = 1};
+            for (long long k = 0; k < abs_e; k++) p5 = u128_add(u128_shl(p5, 2), p5);
+            Float dv = float_pack(r, false, D, 0, false, NULL), pv = float_pack(r, false, p5, (int)abs_e, false, NULL);
+            r = e >= 0 ? float_mul(dv, pv) : float_div(dv, pv);
+        } else if (mag10 > 5000) {
             r = float_special(r, TV_FLOAT_INF, false);
             st = TV_FLOAT_OUT_OF_RANGE;
-        } else if (float_is_zero(v)) {
+        } else if (mag10 < -5000) {
             st = TV_FLOAT_UNDERFLOW;
         } else {
-            int me;
-            U128 m = float_mant(v, &me);
-            r = float_pack(r, false, m, me, false, &st);
+            long long n_bits = (long long)(e >= 0 ? mag10 : (long long)nd) * 3322 / 1000 + 2;
+            long long b_bits = (e >= 0 ? 0 : -e * 3322 / 1000) + 2;
+            size_t cap = (size_t)((n_bits > b_bits ? n_bits : b_bits) + QUOTIENT_BITS + 64) / 32 + 2;
+            uint32_t* mem = malloc(2 * cap * sizeof(uint32_t));
+            if (mem == NULL) {
+                fprintf(stderr, "[target Fatal] at <parse_literal_to_float>: Cannot allocate memory\n");
+                abort();
+            }
+            BigInt N = {.d = mem, .n = 0, .cap = cap}, B = {.d = mem + cap, .n = 0, .cap = cap};
+            for (size_t k = first; k < last;) {
+                uint32_t chunk = 0, scale = 1;
+                for (; k < last && scale < 1000000000u; k++, scale *= 10) chunk = chunk * 10 + (uint32_t)(DIGIT_CHAR(k) - '0');
+                big_mul_add(&N, scale, chunk);
+            }
+            if (dropped) big_mul_add(&N, 10, 1);
+            B.d[0] = 1;
+            B.n = 1;
+            for (long long k = 0, n = e >= 0 ? e : -e; k < n; k += 9) {
+                uint32_t m = 1;
+                for (long long j = k; j < n && j < k + 9; j++) m *= 10;
+                big_mul_add(e >= 0 ? &N : &B, m, 0);
+            }
+            long long k = big_bitlen(&B) - big_bitlen(&N);
+            big_shl(k >= 0 ? &N : &B, k >= 0 ? k : -k);
+            U128 q = {.hi = 0, .lo = 0};
+            for (int bit = 0; bit <= QUOTIENT_BITS; bit++) {
+                size_t top = N.n;
+                if (N.n == B.n)
+                    while (top > 0 && N.d[top - 1] == B.d[top - 1]) top--;
+                q = u128_shl(q, 1);
+                if (N.n > B.n || (N.n == B.n && (top == 0 || N.d[top - 1] > B.d[top - 1]))) {
+                    uint64_t borrow = 0;
+                    for (size_t j = 0; j < N.n; j++) {
+                        uint64_t t = (uint64_t)N.d[j] - (j < B.n ? B.d[j] : 0) - borrow;
+                        N.d[j] = (uint32_t)t;
+                        borrow = (t >> 63) & 1;
+                    }
+                    big_trim(&N);
+                    q.lo |= 1;
+                }
+                big_shl(&N, 1);
+            }
+            bool sticky = N.n != 0;
+            free(mem);
+            r = float_pack(r, false, q, (int)(-k - QUOTIENT_BITS), sticky, &st);
         }
     }
-    if (status) *status = expected_bits == count_of_bits ? st : TV_LITERAL_SIZE_MISMATCH;
+#undef DIGIT_CHAR
+    if (status) *status = st;
     return r;
 }

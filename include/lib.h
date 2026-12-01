@@ -228,30 +228,6 @@ typedef List List_IR_Expression;
         for (ListNode* item##__n = item##__l->head; item##__n != NULL; item##__n = item##__n->next) \
             for (type item = (type)item##__n->data; item != NULL; item = NULL)
 
-// literal
-
-typedef enum EscapeResult {
-    ESC_OK,
-    ESC_UNKNOWN,
-    ESC_NO_HEX_DIGITS,
-    ESC_HEX_OUT_OF_RANGE,
-    ESC_OCT_OUT_OF_RANGE,
-    ESC_UNSUPPORTED,
-} EscapeResult;
-
-typedef struct IntLiteral {
-    uintmax_t value;
-    unsigned int base;
-    size_t digits_start;
-    size_t digits_end;
-    bool overflow;
-} IntLiteral;
-
-int hex_digit_value(char c);
-IntLiteral parse_int_digits(const char* s);
-EscapeResult decode_literal_char(const char* s, size_t* pos, unsigned int* value);
-const char* escape_message(EscapeResult result);
-
 // constants
 
 #define keyword_count 44

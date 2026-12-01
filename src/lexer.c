@@ -1,7 +1,5 @@
 #include "lexer.h"
 
-#include <math.h>
-
 #include "preprocessor.h"
 #include "target.h"
 
@@ -37,68 +35,36 @@ static Token* create_token(TokenType type, ppToken* t) {
 #define lexer_warn(message, t, line_, column_) fprintf(stderr, "[Syntax Warning] at %s:%zu:%zu: %s\n", t->filename, t->line + line_, t->column + column_, message)
 
 static Token* int_token(ppToken* t) {
-    string s = t->value;
-    IntLiteral literal = parse_int_digits(s);
-    size_t i = literal.digits_end;
-
-    bool is_unsigned = false;
-    size_t long_count = 0;
-    for (; s[i] != '\0'; ++i) {
-        if (s[i] == 'u' || s[i] == 'U')
-            is_unsigned = true;
-        else
-            long_count++;
-    }
-
-    if (literal.overflow)
+    TVStatus status;
+    Integer literal = parse_literal_to_integer(t->value, &status);
+    if (status == TV_OVERFLOW)
         lexer_warn("Integer constant is too large", t, 0, 0);
-    else if (literal.base == 10 && !is_unsigned && literal.value > (uintmax_t)TARGET_MAXINT_MAX)
-        lexer_warn("Integer constant is so large that it is unsigned", t, 0, 0);
+    else if (status == TV_LITERAL_FORCED_UNSIGNED)
+        lexer_warn("Integer constant is forced to be unsigned", t, 0, 0);
+    else if (status == TV_INVALID_LITERAL)
+        lexer_error("Invalid integer constant", t, 0, 0);
+    else if (status != TV_OK)
+        assert(false);
 
     Token* token = create_token(TOKEN_INT, t);
-    token->literal.integer.data = literal.value;
-    if (is_unsigned)
-        token->literal.integer.suffix = long_count == 0 ? SUFFIX_U : (long_count == 1 ? SUFFIX_UL : SUFFIX_ULL);
-    else
-        token->literal.integer.suffix = long_count == 0 ? SUFFIX_NONE : (long_count == 1 ? SUFFIX_L : SUFFIX_LL);
-    token->literal.integer.is_decimal = literal.base == 10;
+    token->literal.integer = literal;
     return token;
 }
 
-static bool has_nonzero_digit(string s) {
-    bool is_hex = s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
-    for (size_t i = is_hex ? 2 : 0; s[i] != '\0'; ++i) {
-        if (is_hex ? (s[i] == 'p' || s[i] == 'P') : (s[i] == 'e' || s[i] == 'E'))
-            break;
-        if (is_hex ? hex_digit_value(s[i]) > 0 : (s[i] >= '1' && s[i] <= '9'))
-            return true;
-    }
-    return false;
-}
-
 static Token* float_token(ppToken* t) {
-    string s = t->value;
-    char last = s[strlen(s) - 1];
-    NumberSuffix suffix = SUFFIX_NONE;
-    long double value;
-    if (last == 'f' || last == 'F') {
-        suffix = SUFFIX_F;
-        value = (long double)strtof(s, NULL);
-    } else if (last == 'l' || last == 'L') {
-        suffix = SUFFIX_LD;
-        value = strtold(s, NULL);
-    } else {
-        value = (long double)strtod(s, NULL);
-    }
-
-    if (isinf(value))
-        lexer_warn("Floating constant exceeds the range of its type", t, 0, 0);
-    else if (value <= 0 && has_nonzero_digit(s))
-        lexer_warn("Floating constant truncated to zero", t, 0, 0);
+    TVStatus status;
+    Float literal = parse_literal_to_float(t->value, &status);
+    if (status == TV_FLOAT_OUT_OF_RANGE)
+        lexer_warn("Floating constant is out of range", t, 0, 0);
+    else if (status == TV_FLOAT_UNDERFLOW)
+        lexer_warn("Floating constant is too small and underflows to zero", t, 0, 0);
+    else if (status == TV_INVALID_LITERAL)
+        lexer_error("Invalid floating constant", t, 0, 0);
+    else if (status != TV_OK)
+        assert(false);
 
     Token* token = create_token(TOKEN_FLOAT, t);
-    token->literal.floating.data = value;
-    token->literal.floating.suffix = suffix;
+    token->literal.floating = literal;
     return token;
 }
 

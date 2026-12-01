@@ -49,62 +49,28 @@ static inline ppIntValue pp_bool(ppIntValue b) { return pp_sign(is_true(b) ? 1 :
 
 static ppIntValue eval_number_literal(ppContext* ctx, ppToken* t, bool skip) {
     assert(t != NULL && t->type == PP_NUMBER);
-    string s = t->value;
-    IntLiteral literal = parse_int_digits(s);
-    unsigned base = literal.base;
-    uintmax_t v = literal.value;
-    size_t i = literal.digits_end;
-
-    char e = s[i];
-    if (e == '.' || (base == 16 ? (e == 'p' || e == 'P') : (e == 'e' || e == 'E'))) {
-        if (!skip)
-            preprocessor_error("Floating constant in preprocessor expression", t->line, t->column);
-        return pp_sign(0);
-    }
-    if (i == literal.digits_start && base != 8) {
-        if (!skip)
-            preprocessor_error("Integer constant has no digits", t->line, t->column);
-        return pp_sign(0);
-    }
-    if (hex_digit_value(s[i]) >= 0) {
-        if (!skip)
-            preprocessor_error("Invalid digit in integer constant", t->line, t->column);
-        return pp_sign(0);
-    }
-
-    bool u = false;
-    int l = 0;
-    while (s[i]) {
-        if ((s[i] == 'u' || s[i] == 'U') && !u) {
-            u = true;
-            i++;
-        } else if ((s[i] == 'l' || s[i] == 'L') && l == 0) {
-            l = 1;
-            i++;
-            if (s[i] == s[i - 1]) {
-                l = 2;
-                i++;
-            }
-        } else
-            break;
-    }
-    if (s[i] != '\0') {
-        if (!skip)
-            preprocessor_error("Invalid suffix on integer constant", t->line, t->column);
-        return pp_sign(0);
-    }
-
-    if (literal.overflow) {
+    TVStatus status;
+    Integer literal = parse_literal_to_integer(t->value, &status);
+    if (status == TV_OVERFLOW) {
         if (!skip)
             preprocessor_warn("Integer constant is too large", t->line, t->column);
-        return u ? pp_unsign(v) : pp_sign((intmax_t)v);
-    }
-    if (u) return pp_unsign(v);
-    if (v > (uintmax_t)TARGET_MAXINT_MAX) {
-        if (base == 10 && !skip)
-            preprocessor_warn("Integer constant is so large that it is unsigned", t->line, t->column);
+    } else if (status == TV_LITERAL_FORCED_UNSIGNED) {
+        if (!skip)
+            preprocessor_warn("Integer constant is forced to be unsigned", t->line, t->column);
+    } else if (status == TV_INVALID_LITERAL) {
+        parse_literal_to_float(t->value, &status);
+        if (!skip) {
+            if (status != TV_INVALID_LITERAL)
+                preprocessor_error("Floating constant in preprocessor expression", t->line, t->column);
+            else
+                preprocessor_error("Invalid integer constant", t->line, t->column);
+        }
+        return pp_sign(0);
+    } else if (status != TV_OK) assert(false);
+
+    uintmax_t v = integer_to_uintmax(literal, NULL);
+    if (strpbrk(t->value, "uU") != NULL || v > (uintmax_t)TARGET_MAXINT_MAX)
         return pp_unsign(v);
-    }
     return pp_sign((intmax_t)v);
 }
 

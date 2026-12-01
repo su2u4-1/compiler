@@ -2,6 +2,7 @@
 #define LEXER_H
 
 #include "lib.h"
+#include "target.h"
 
 typedef enum TokenType {
     TOKEN_IDENTIFIER,
@@ -18,37 +19,14 @@ typedef enum TokenType {
     TOKEN_SYNTAX_ERROR_STRING,
 } TokenType;
 
-typedef enum NumberSuffix {
-    SUFFIX_NONE,
-    SUFFIX_U,
-    SUFFIX_UL,
-    SUFFIX_ULL,
-    SUFFIX_L,
-    SUFFIX_LL,
-    SUFFIX_F,
-    SUFFIX_LD,
-} NumberSuffix;
-
-typedef struct StringLiteral {
-    char* data;
-    size_t length;
-} StringLiteral;
-
 typedef struct Token {
     TokenType type;
     string value;
     union {
         StringLiteral str;  // TOKEN_STRING
         int character;      // TOKEN_CHAR
-        struct {
-            uintmax_t data;
-            NumberSuffix suffix;
-            bool is_decimal;
-        } integer;  // TOKEN_INT
-        struct {
-            long double data;
-            NumberSuffix suffix;
-        } floating;  // TOKEN_FLOAT
+        Integer integer;    // TOKEN_INT
+        Float floating;     // TOKEN_FLOAT
     } literal;
     size_t line;
     size_t column;
