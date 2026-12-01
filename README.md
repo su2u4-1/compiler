@@ -6,7 +6,7 @@
 - 平台: windows 11
     - linux 目前有稍微測試過了，應該是沒問題
 
-> 下文所有`"目前"`都帶入這個時間: 2026/11/28 23:22
+> README更新時間: 2026/12/01 21:58
 
 - 編譯腳本在`./build.bat`，直接執行後應該會建立一個`./build`資料夾，裡面有個`./build/program.exe`
 - 執行的話跑`./run.bat <other args>`，會自動把參數傳進去執行
@@ -44,3 +44,4 @@
 
 - semantic 檢查正在寫，中間跑去寫 target.h 來定義一些會用到的
 - target.h 寫完後跑去寫 target_value，負責做一些只依賴 target.h 而不依賴 host 的運算，幾乎都是 Claude 寫的
+- 把 target_value 搬到 target.h/target.c，且把 char、string、escape sequence 的處理也搬過來，這次主要是我寫，Claude 只負責 debug

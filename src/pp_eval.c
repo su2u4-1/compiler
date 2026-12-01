@@ -54,6 +54,10 @@ static ppIntValue eval_number_literal(ppContext* ctx, ppToken* t, bool skip) {
     if (status == TV_OVERFLOW) {
         if (!skip)
             preprocessor_warn("Integer constant is too large", t->line, t->column);
+        uintmax_t v = integer_to_uintmax(literal, NULL);
+        if (strpbrk(t->value, "uU") != NULL)
+            return pp_unsign(v);
+        return pp_sign((intmax_t)v);
     } else if (status == TV_LITERAL_FORCED_UNSIGNED) {
         if (!skip)
             preprocessor_warn("Integer constant is forced to be unsigned", t->line, t->column);

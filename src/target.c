@@ -915,7 +915,7 @@ CharLiteral read_source_char(const char* s, size_t* pos, StringCharEscapeResult*
         default: {
             if (c < '0' || c > '7') {
                 *result = ESC_UNKNOWN;
-                return (CharLiteral){.value = (unsigned char)c, .is_raw = false};
+                return (CharLiteral){.value = (unsigned char)c, .is_raw = (unsigned char)c >= 0x80};
             }
             uint32_t v = (uint32_t)(c - '0');
             for (int i = 0; i < 2 && s[*pos] >= '0' && s[*pos] <= '7'; i++, ++*pos)

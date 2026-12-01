@@ -30,7 +30,6 @@ static Token* create_token(TokenType type, ppToken* t) {
     return token;
 }
 
-#define is_digit(c) ((c) >= '0' && (c) <= '9')
 #define lexer_error(message, t, line_, column_) fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + line_, t->column + column_, message)
 #define lexer_warn(message, t, line_, column_) fprintf(stderr, "[Syntax Warning] at %s:%zu:%zu: %s\n", t->filename, t->line + line_, t->column + column_, message)
 
@@ -41,9 +40,10 @@ static Token* int_token(ppToken* t) {
         lexer_warn("Integer constant is too large", t, 0, 0);
     else if (status == TV_LITERAL_FORCED_UNSIGNED)
         lexer_warn("Integer constant is forced to be unsigned", t, 0, 0);
-    else if (status == TV_INVALID_LITERAL)
+    else if (status == TV_INVALID_LITERAL) {
         lexer_error("Invalid integer constant", t, 0, 0);
-    else if (status != TV_OK)
+        return create_token(TOKEN_SYNTAX_ERROR_NUMBER, t);
+    } else if (status != TV_OK)
         assert(false);
 
     Token* token = create_token(TOKEN_INT, t);
@@ -58,9 +58,10 @@ static Token* float_token(ppToken* t) {
         lexer_warn("Floating constant is out of range", t, 0, 0);
     else if (status == TV_FLOAT_UNDERFLOW)
         lexer_warn("Floating constant is too small and underflows to zero", t, 0, 0);
-    else if (status == TV_INVALID_LITERAL)
+    else if (status == TV_INVALID_LITERAL) {
         lexer_error("Invalid floating constant", t, 0, 0);
-    else if (status != TV_OK)
+        return create_token(TOKEN_SYNTAX_ERROR_NUMBER, t);
+    } else if (status != TV_OK)
         assert(false);
 
     Token* token = create_token(TOKEN_FLOAT, t);
@@ -69,164 +70,10 @@ static Token* float_token(ppToken* t) {
 }
 
 static Token* number_token(ppToken* t) {
-    bool is_float = false;
-    bool is_hex = false;
-    bool error = false;
-    size_t i = 0;
     string C = t->value;
-
-    if (is_digit(C[0]) && C[0] != '0') {
-        i = 1;
-        while (is_digit(C[i])) i++;
-        if (C[i] == '.') {
-            is_float = true;
-            i++;
-            while (is_digit(C[i])) i++;
-        }
-    } else if (C[0] == '0') {
-        if (C[1] == 'x' || C[1] == 'X') {
-            is_hex = true;
-            i = 2;
-            size_t t0 = 0;
-            while (hex_digit_value(C[i]) >= 0) {
-                i++;
-                t0++;
-            }
-            if (C[i] == '.') {
-                is_float = true;
-                i++;
-                size_t t1 = 0;
-                while (hex_digit_value(C[i]) >= 0) {
-                    i++;
-                    t1++;
-                }
-                if (t0 == 0 && t1 == 0) {
-                    if (!error)
-                        lexer_error("Invalid number format, hex number must have at least one digit", t, 0, 0);
-                    error = true;
-                }
-            } else if (t0 == 0) {
-                if (!error)
-                    lexer_error("Invalid number format, hex number must have at least one digit", t, 0, 0);
-                error = true;
-            }
-        } else if (C[1] == 'b' || C[1] == 'B') {
-            i = 2;
-            size_t t0 = 0;
-            while (C[i] == '0' || C[i] == '1') {
-                i++;
-                t0++;
-            }
-            if ((is_digit(C[i]) && C[i] != '0' && C[i] != '1') || C[i] == '.' || C[i] == 'e' || C[i] == 'E' || C[i] == 'p' || C[i] == 'P') {
-                if (!error)
-                    lexer_error("Invalid number format, binary number can only contain 0 and 1", t, 0, 0);
-                error = true;
-            }
-            if (t0 == 0) {
-                if (!error)
-                    lexer_error("Invalid number format, binary number must have at least one digit", t, 0, 0);
-                error = true;
-            }
-        } else if (C[1] == '.') {
-            is_float = true;
-            i = 2;
-            while (is_digit(C[i])) i++;
-        } else {
-            i = 1;
-            while (is_digit(C[i])) i++;
-            if (C[i] == '.') {
-                is_float = true;
-                i++;
-                while (is_digit(C[i])) i++;
-            } else if (C[i] == 'e' || C[i] == 'E') {
-                is_float = true;
-            } else {
-                for (size_t k = 0; k < i; k++) {
-                    if (C[k] == '8' || C[k] == '9') {
-                        if (!error)
-                            lexer_error("Invalid number format, octal number can only contain digits 0-7", t, 0, 0);
-                        error = true;
-                        break;
-                    }
-                }
-            }
-        }
-    } else if (C[0] == '.') {
-        is_float = true;
-        i = 1;
-        size_t t1 = 0;
-        while (is_digit(C[i])) {
-            i++;
-            t1++;
-        }
-        if (t1 == 0) {
-            if (!error)
-                lexer_error("Invalid number format, float number must have at least one digit after decimal point", t, 0, 0);
-            error = true;
-        }
-    }
-
-    if (is_float && is_hex && C[i] != 'p' && C[i] != 'P') {
-        if (!error)
-            lexer_error("Invalid number format, hex float number must have 'p' or 'P' exponent", t, 0, 0);
-        error = true;
-    }
-
-    if (C[i] == 'p' || C[i] == 'P' || C[i] == 'e' || C[i] == 'E') {
-        char ec = C[i];
-        if (is_hex && ec != 'p' && ec != 'P') {
-            if (!error)
-                lexer_error("Invalid number format, hex float number must have 'p' or 'P' exponent", t, 0, 0);
-            error = true;
-        }
-        if (!is_hex && (ec == 'p' || ec == 'P')) {
-            if (!error)
-                lexer_error("Invalid number format, decimal float number must have 'e' or 'E' exponent", t, 0, 0);
-            error = true;
-        }
-        is_float = true;
-        i++;
-        if (C[i] == '+' || C[i] == '-') i++;
-        size_t t1 = 0;
-        while (is_digit(C[i])) {
-            i++;
-            t1++;
-        }
-        if (t1 == 0) {
-            if (!error)
-                lexer_error("Invalid number format, exponent must have at least one digit", t, 0, 0);
-            error = true;
-        }
-    }
-
-    if (is_float) {
-        if (C[i] == 'f' || C[i] == 'F') i++;
-        else if (C[i] == 'l' || C[i] == 'L') i++;
-    } else {
-        if (C[i] == 'u' || C[i] == 'U') {
-            i++;
-            if (C[i] == 'l' || C[i] == 'L') {
-                i++;
-                if (C[i - 1] == C[i]) i++;
-            }
-        } else if (C[i] == 'l' || C[i] == 'L') {
-            i++;
-            if (C[i - 1] == C[i]) i++;
-            if (C[i] == 'u' || C[i] == 'U') i++;
-        }
-    }
-    if (C[i] != '\0') {
-        if (!error)
-            lexer_error("Invalid number format", t, 0, 0);
-        error = true;
-    }
-
-    if (error)
-        return create_token(TOKEN_SYNTAX_ERROR_NUMBER, t);
-    else if (is_float)
+    if (strchr(C, '.') != NULL || strpbrk(C, (C[0] == '0' && (C[1] == 'x' || C[1] == 'X')) ? "pP" : "eE") != NULL)
         return float_token(t);
-    else
-        return int_token(t);
+    return int_token(t);
 }
 
 static void report_escape(StringCharEscapeResult result, size_t pos, void* ctx) {
