@@ -74,39 +74,28 @@ static ppIntValue eval_number_literal(ppContext* ctx, ppToken* t, bool skip) {
     return pp_sign((intmax_t)v);
 }
 
+typedef struct {
+    ppContext* ctx;
+    ppToken* t;
+    bool skip;
+} ctx_for_report_escape;
+static void report_escape(StringCharEscapeResult result, size_t pos, void* ctx_) {
+    ctx_for_report_escape* c = ctx_;
+    ppContext* ctx = c->ctx;
+    ppToken* t = c->t;
+    if (result == ESC_OK || c->skip) return;
+    if (is_error_escape(result))
+        preprocessor_error(escape_message(result), t->line, t->column + pos);
+    else
+        preprocessor_warn(escape_message(result), t->line, t->column + pos);
+}
+
 static int eval_char_literal(ppContext* ctx, ppToken* t, bool skip) {
     assert(t != NULL && t->type == PP_CHAR);
-    string s = t->value;
-    size_t end = strlen(s) - 1;
-    size_t i = 1;
-    size_t count = 0;
-    unsigned int acc = 0;
-    while (i < end) {
-        unsigned int c;
-        EscapeResult result = decode_literal_char(s, &i, &c);
-        if (result != ESC_OK && !skip) {
-            if (result == ESC_NO_HEX_DIGITS)
-                preprocessor_error(escape_message(result), t->line, t->column);
-            else
-                preprocessor_warn(escape_message(result), t->line, t->column);
-        }
-        if (result == ESC_NO_HEX_DIGITS || result == ESC_UNSUPPORTED)
-            return 0;
-        acc = (acc << CHAR_SIZE * 8) | c;
-        count++;
-    }
-    if (count == 0) {
-        if (!skip)
-            preprocessor_error("Empty character constant", t->line, t->column);
-        return 0;
-    }
-    if (count > 1 && !skip) {
-        preprocessor_warn("Multi-character character constant", t->line, t->column);
-        if (count > INT_SIZE)
-            preprocessor_warn("character constant too long", t->line, t->column);
-    }
-
-    return normalize_char(acc, count);
+    bool error = false;
+    int literal = decode_char_literal(t->value, &error, report_escape, (void*)&(ctx_for_report_escape){.ctx = ctx, .t = t, .skip = skip});
+    if (error) return 0;
+    return literal;
 }
 
 static ppIntValue eval_conditional_expr(ppContext* ctx, bool skip);

@@ -229,65 +229,33 @@ static Token* number_token(ppToken* t) {
         return int_token(t);
 }
 
-static bool report_escape(ppToken* t, EscapeResult result, size_t offset) {
-    if (result == ESC_OK)
-        return true;
-    if (result == ESC_NO_HEX_DIGITS || result == ESC_UNSUPPORTED) {
-        lexer_error(escape_message(result), t, 0, offset);
-        return false;
-    }
-    lexer_warn(escape_message(result), t, 0, offset);
-    return true;
+static void report_escape(StringCharEscapeResult result, size_t pos, void* ctx) {
+    ppToken* t = (ppToken*)ctx;
+    if (result == ESC_OK) return;
+    if (is_error_escape(result))
+        lexer_error(escape_message(result), t, 0, pos);
+    else
+        lexer_warn(escape_message(result), t, 0, pos);
 }
 
 static Token* char_token(ppToken* t) {
-    size_t end = strlen(t->value) - 1;
-    assert(end >= 1 && t->value[0] == '\'' && t->value[end] == '\'');
-    size_t i = 1;
-    size_t count = 0;
-    unsigned int acc = 0;
-    while (i < end) {
-        size_t start = i;
-        unsigned int c;
-        if (!report_escape(t, decode_literal_char(t->value, &i, &c), start))
-            return create_token(TOKEN_SYNTAX_ERROR_CHAR, t);
-        acc = (acc << CHAR_SIZE * 8) | c;
-        count++;
-    }
-    if (count == 0) {
-        lexer_error("Empty character constant", t, 0, 0);
+    bool has_error = false;
+    int literal = decode_char_literal(t->value, &has_error, report_escape, (void*)t);
+    if (has_error)
         return create_token(TOKEN_SYNTAX_ERROR_CHAR, t);
-    }
-    if (count > 1) {
-        lexer_warn("Multi-character character constant", t, 0, 0);
-        if (count > INT_SIZE)
-            lexer_warn("character constant too long", t, 0, 0);
-    }
+
     Token* token = create_token(TOKEN_CHAR, t);
-    token->literal.character = normalize_char(acc, count);
+    token->literal.character = literal;
     return token;
 }
 
 static Token* string_token(ppToken* t) {
-    size_t end = strlen(t->value) - 1;
-    assert(end >= 1 && t->value[0] == '"' && t->value[end] == '"');
-    char* data = (char*)alloc_memory(end - 1, false);
-    size_t length = 0;
-    size_t i = 1;
-    while (i < end) {
-        if (t->value[i] == '\\' && i + 1 == end) {
-            lexer_error("Invalid string literal, ends with a lone '\\'", t, 0, i);
-            return create_token(TOKEN_SYNTAX_ERROR_STRING, t);
-        }
-        size_t start = i;
-        unsigned int c;
-        if (!report_escape(t, decode_literal_char(t->value, &i, &c), start))
-            return create_token(TOKEN_SYNTAX_ERROR_STRING, t);
-        data[length++] = (char)c;
-    }
+    StringLiteral literal = decode_string_literal(t->value, report_escape, (void*)t);
+    if (literal.data == NULL && literal.length == 0)
+        return create_token(TOKEN_SYNTAX_ERROR_STRING, t);
+
     Token* token = create_token(TOKEN_STRING, t);
-    token->literal.str.data = data;
-    token->literal.str.length = length;
+    token->literal.str = literal;
     return token;
 }
 

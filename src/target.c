@@ -4,6 +4,9 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+
+#include "lib.h"
 
 // Supported only:
 // - integer: 1..64 bits, 2's complement
@@ -814,4 +817,266 @@ Float parse_literal_to_float(const char* s, TVStatus* status) {
 #undef DIGIT_CHAR
     if (status) *status = st;
     return r;
+}
+
+CharLiteral read_source_char(const char* s, size_t* pos, StringCharEscapeResult* result) {
+    *result = ESC_OK;
+    unsigned char b = (unsigned char)s[*pos];
+    if (b != '\\') {
+        ++*pos;
+        if (b < 0x80 || TARGET_EXEC_CHARSET == CHARSET_ASCII) return (CharLiteral){.value = b, .is_raw = b >= 0x80};
+        int n;
+        uint32_t v, min;
+        if (b >= 0xC2 && b <= 0xDF) {
+            n = 1;
+            v = b & 0x1F;
+            min = 0x80;
+        } else if (b >= 0xE0 && b <= 0xEF) {
+            n = 2;
+            v = b & 0x0F;
+            min = 0x800;
+        } else if (b >= 0xF0 && b <= 0xF4) {
+            n = 3;
+            v = b & 0x07;
+            min = 0x10000;
+        } else
+            return (CharLiteral){.value = b, .is_raw = true};
+        for (int i = 0; i < n; i++) {
+            unsigned char t = (unsigned char)s[*pos + (size_t)i];
+            if ((t & 0xC0) != 0x80) return (CharLiteral){.value = b, .is_raw = true};
+            v = (v << 6) | (t & 0x3F);
+        }
+        if (v < min || (v >= 0xD800 && v <= 0xDFFF) || v > 0x10FFFF)
+            return (CharLiteral){.value = b, .is_raw = true};
+        *pos += (size_t)n;
+        return (CharLiteral){.value = v, .is_raw = false};
+    }
+
+    ++*pos;
+    char c = s[*pos];
+    if (c == '\0') {
+        *result = ESC_UNKNOWN;
+        return (CharLiteral){.value = '\\', .is_raw = false};
+    }
+    ++*pos;
+    switch (c) {
+        case 'a': return (CharLiteral){.value = 7, .is_raw = false};
+        case 'b': return (CharLiteral){.value = 8, .is_raw = false};
+        case 'f': return (CharLiteral){.value = 12, .is_raw = false};
+        case 'n': return (CharLiteral){.value = 10, .is_raw = false};
+        case 'r': return (CharLiteral){.value = 13, .is_raw = false};
+        case 't': return (CharLiteral){.value = 9, .is_raw = false};
+        case 'v': return (CharLiteral){.value = 11, .is_raw = false};
+        case '\\':
+        case '\'':
+        case '"':
+        case '?':
+            return (CharLiteral){.value = (unsigned char)c, .is_raw = false};
+        case 'e':
+        case 'E':
+            *result = ESC_NON_STANDARD;
+            return (CharLiteral){.value = 27, .is_raw = false};
+        case '(':
+        case '{':
+        case '[':
+        case '%':
+            *result = ESC_NON_STANDARD;
+            return (CharLiteral){.value = (unsigned char)c, .is_raw = false};
+        case 'u':
+        case 'U': {
+            int digits = c == 'u' ? 4 : 8;
+            uint32_t v = 0;
+            int i = 0;
+            for (; i < digits && hex_digit_value(s[*pos]) >= 0; i++, ++*pos)
+                v = v * 16 + (uint32_t)hex_digit_value(s[*pos]);
+            if (i < digits)
+                *result = ESC_UCN_INCOMPLETE;
+            else if (is_invalid_ucn(v))
+                *result = ESC_UCN_INVALID;
+            else if ((1) && TARGET_EXEC_CHARSET == CHARSET_ASCII && v >= 0x80)  // (1) for stop clangd 'not executed' warning
+                *result = ESC_UCN_UNSUPPORTED;
+            return (CharLiteral){.value = v, .is_raw = false};
+        }
+        case 'x': {
+            if (hex_digit_value(s[*pos]) < 0) {
+                *result = ESC_NO_HEX_DIGITS;
+                return (CharLiteral){.value = 0, .is_raw = true};
+            }
+            uint32_t v = 0;
+            for (; hex_digit_value(s[*pos]) >= 0; ++*pos) {
+                v = v * 16 + (uint32_t)hex_digit_value(s[*pos]);
+                if (v > TARGET_UNSIGNED_CHAR_MAX) {
+                    *result = ESC_HEX_OUT_OF_RANGE;
+                    v &= TARGET_UNSIGNED_CHAR_MAX;
+                }
+            }
+            return (CharLiteral){.value = v, .is_raw = true};
+        }
+        default: {
+            if (c < '0' || c > '7') {
+                *result = ESC_UNKNOWN;
+                return (CharLiteral){.value = (unsigned char)c, .is_raw = false};
+            }
+            uint32_t v = (uint32_t)(c - '0');
+            for (int i = 0; i < 2 && s[*pos] >= '0' && s[*pos] <= '7'; i++, ++*pos)
+                v = v * 8 + (uint32_t)(s[*pos] - '0');
+            if (v > TARGET_UNSIGNED_CHAR_MAX) *result = ESC_OCT_OUT_OF_RANGE;
+            return (CharLiteral){.value = v & TARGET_UNSIGNED_CHAR_MAX, .is_raw = true};
+        }
+    }
+}
+size_t encode_literal_char(CharLiteral c, unsigned char out[4]) {
+    uint32_t v = c.value;
+    size_t n = 0;
+    switch (TARGET_EXEC_CHARSET) {
+        case CHARSET_ASCII:
+            for (int shift = 24; shift >= 0; shift -= 8)
+                if ((v >> shift) != 0 || shift == 0) out[n++] = (unsigned char)(v >> shift);
+            break;
+        case CHARSET_UTF8:
+            if (c.is_raw || v < 0x80) {
+                out[n++] = (unsigned char)v;
+            } else if (v < 0x800) {
+                out[n++] = (unsigned char)(0xC0 | (v >> 6));
+                out[n++] = (unsigned char)(0x80 | (v & 0x3F));
+            } else if (v < 0x10000) {
+                out[n++] = (unsigned char)(0xE0 | (v >> 12));
+                out[n++] = (unsigned char)(0x80 | ((v >> 6) & 0x3F));
+                out[n++] = (unsigned char)(0x80 | (v & 0x3F));
+            } else {
+                out[n++] = (unsigned char)(0xF0 | (v >> 18));
+                out[n++] = (unsigned char)(0x80 | ((v >> 12) & 0x3F));
+                out[n++] = (unsigned char)(0x80 | ((v >> 6) & 0x3F));
+                out[n++] = (unsigned char)(0x80 | (v & 0x3F));
+            }
+            break;
+        case CHARSET_UTF16:
+            if (c.is_raw || v < 0x10000) {
+                for (int k = 0; k < 2; k++)
+                    out[n++] = (unsigned char)(v >> ((TARGET_IS_BIG_ENDIAN ? (1 - k) : k) * 8));
+            } else {
+                int u = 0xD800 | ((v - 0x10000) >> 10);
+                for (int k = 0; k < 2; k++)
+                    out[n++] = (unsigned char)(u >> ((TARGET_IS_BIG_ENDIAN ? (1 - k) : k) * 8));
+                u = 0xDC00 | ((v - 0x10000) & 0x3FF);
+                for (int k = 0; k < 2; k++)
+                    out[n++] = (unsigned char)(u >> ((TARGET_IS_BIG_ENDIAN ? (1 - k) : k) * 8));
+            }
+            break;
+        case CHARSET_UTF32:
+            for (int k = 0; k < 4; k++)
+                out[n++] = (unsigned char)(v >> ((TARGET_IS_BIG_ENDIAN ? (3 - k) : k) * 8));
+            break;
+        default:
+            assert(false);
+            break;
+    }
+    return n;
+}
+int decode_char_literal(const char* s, bool* has_error, void report_error(StringCharEscapeResult result, size_t pos, void* ctx), void* ctx) {
+    unsigned int acc = 0;
+    size_t count = 0;
+    size_t index = 0;
+    if (s[index] == '\'') index++;
+    bool has_quote = index > 0;
+
+    bool error = false;
+    while (s[index] != '\0') {
+        if (s[index] == '\'' && has_quote) {
+            index++;
+            has_quote = false;
+            break;
+        }
+        size_t pos = index;
+        StringCharEscapeResult err = ESC_OK;
+        CharLiteral c = read_source_char(s, &index, &err);
+        if (err != ESC_OK) report_error(err, pos, ctx);
+        if (is_error_escape(err)) {
+            error = true;
+            continue;
+        }
+        unsigned char bytes[4];
+        size_t n = encode_literal_char(c, bytes);
+        for (size_t k = 0; k < n; k++, count++) acc = (acc << (CHAR_SIZE * 8)) | bytes[k];
+    }
+    if (has_quote) {
+        report_error(LITERAL_NOT_TERMINATED, index, ctx);
+        error = true;
+    }
+    assert(s[index] == '\0');
+
+    if (!error && count == 0) {
+        report_error(CHAR_EMPTY, 0, ctx);
+        error = true;
+    } else if (count > 1)
+        report_error(count > INT_SIZE ? CHAR_TOO_LONG : CHAR_MULTI, 0, ctx);
+
+    *has_error = error;
+    if (error) return 0;
+    return normalize_char(acc, count);
+}
+StringLiteral decode_string_literal(const char* s, void report_error(StringCharEscapeResult result, size_t pos, void* ctx), void* ctx) {
+    char* result = malloc(4 * strlen(s) + 1);
+    if (result == NULL) {
+        fprintf(stderr, "[target Fatal] at <decode_string_literal>: Cannot allocate memory\n");
+        abort();
+    }
+    size_t index = 0;
+    size_t length = 0;
+    if (s[index] == '"') index++;
+    bool has_quote = index > 0;
+
+    bool has_error = false;
+    while (s[index] != '\0') {
+        if (s[index] == '"' && has_quote) {
+            index++;
+            has_quote = false;
+            break;
+        }
+        size_t pos = index;
+        StringCharEscapeResult error = ESC_OK;
+        CharLiteral c = read_source_char(s, &index, &error);
+        if (error != ESC_OK) report_error(error, pos, ctx);
+        if (is_error_escape(error)) {
+            has_error = true;
+            continue;
+        }
+        unsigned char bytes[4];
+        size_t n = encode_literal_char(c, bytes);
+        for (size_t k = 0; k < n; k++) result[length++] = (char)bytes[k];
+    }
+    if (has_quote) {
+        report_error(LITERAL_NOT_TERMINATED, index, ctx);
+        has_error = true;
+    }
+    assert(s[index] == '\0');
+
+    if (has_error) {
+        free(result);
+        return (StringLiteral){.data = NULL, .length = 0};
+    }
+    result[length] = '\0';
+    char* data = alloc_memory(length + 1, false);
+    memcpy(data, result, length + 1);
+    free(result);
+    return (StringLiteral){.data = data, .length = length};
+}
+
+const char* escape_message(StringCharEscapeResult result) {
+    switch (result) {
+        case ESC_OK: return NULL;
+        case ESC_UNKNOWN: return "Unknown escape sequence";
+        case ESC_NON_STANDARD: return "Non-standard escape sequence";
+        case ESC_NO_HEX_DIGITS: return "Hexadecimal escape sequence has no digits";
+        case ESC_HEX_OUT_OF_RANGE: return "Hexadecimal escape sequence is out of range";
+        case ESC_OCT_OUT_OF_RANGE: return "Octal escape sequence is out of range";
+        case ESC_UCN_INCOMPLETE: return "Universal character name is incomplete";
+        case ESC_UCN_INVALID: return "Universal character name is invalid";
+        case ESC_UCN_UNSUPPORTED: return "Universal character name is not supported in the current execution character set";
+        case LITERAL_NOT_TERMINATED: return "String or character literal is not terminated";
+        case CHAR_EMPTY: return "Character literal is empty";
+        case CHAR_MULTI: return "Character literal has multiple characters";
+        case CHAR_TOO_LONG: return "Character literal is too long for the target character type";
+        default: assert(false); return NULL;
+    }
 }

@@ -1,7 +1,5 @@
 #include "lib.h"
 
-#include "target.h"
-
 // memory
 
 MemoryBlock* string_memory = NULL;
@@ -283,83 +281,6 @@ void* list_peek_back(List* self, int type_id) {
         return NULL;
     }
     return self->tail->data;
-}
-
-// literal
-
-EscapeResult decode_literal_char(const char* s, size_t* pos, unsigned int* value) {
-    if (s[*pos] != '\\') {
-        *value = (unsigned char)s[(*pos)++];
-        return ESC_OK;
-    }
-    ++*pos;
-    *value = 0;
-    char c = s[*pos];
-    if (c == '\0')
-        return ESC_UNKNOWN;
-    ++*pos;
-    switch (c) {
-        case 'a': *value = 7; return ESC_OK;
-        case 'b': *value = 8; return ESC_OK;
-        case 'f': *value = 12; return ESC_OK;
-        case 'n': *value = 10; return ESC_OK;
-        case 'r': *value = 13; return ESC_OK;
-        case 't': *value = 9; return ESC_OK;
-        case 'v': *value = 11; return ESC_OK;
-        case 'e':
-        case 'E': *value = 27; return ESC_OK;
-        case '(':
-        case '{':
-        case '[':
-        case '%':
-        case '\\':
-        case '\'':
-        case '"':
-        case '?': *value = (unsigned char)c; return ESC_OK;
-        case 'u':
-        case 'U': return ESC_UNSUPPORTED;
-        case 'x': {
-            if (hex_digit_value(s[*pos]) < 0)
-                return ESC_NO_HEX_DIGITS;
-            bool out_of_range = false;
-            unsigned int v = 0;
-            while (hex_digit_value(s[*pos]) >= 0) {
-                v = v * 16 + (unsigned int)hex_digit_value(s[*pos]);
-                if (v > TARGET_UNSIGNED_CHAR_MAX) {
-                    out_of_range = true;
-                    v &= TARGET_UNSIGNED_CHAR_MAX;
-                }
-                ++*pos;
-            }
-            *value = v;
-            return out_of_range ? ESC_HEX_OUT_OF_RANGE : ESC_OK;
-        }
-        default: {
-            if (c < '0' || c > '7') {
-                *value = (unsigned char)c;
-                return ESC_UNKNOWN;
-            }
-            unsigned int v = (unsigned int)(c - '0');
-            for (int i = 0; i < 2 && s[*pos] >= '0' && s[*pos] <= '7'; ++i) {
-                v = v * 8 + (unsigned int)(s[*pos] - '0');
-                ++*pos;
-            }
-            *value = v & TARGET_UNSIGNED_CHAR_MAX;
-            return v > TARGET_UNSIGNED_CHAR_MAX ? ESC_OCT_OUT_OF_RANGE : ESC_OK;
-        }
-    }
-}
-
-const char* escape_message(EscapeResult result) {
-    switch (result) {
-        case ESC_UNKNOWN: return "Unknown escape sequence";
-        case ESC_NO_HEX_DIGITS: return "\\x used with no following hex digits";
-        case ESC_HEX_OUT_OF_RANGE: return "Hex escape sequence out of range";
-        case ESC_OCT_OUT_OF_RANGE: return "Octal escape sequence out of range";
-        case ESC_UNSUPPORTED: return "Universal character name is not supported";
-        case ESC_OK:
-        default: return NULL;
-    }
 }
 
 // constants

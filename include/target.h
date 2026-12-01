@@ -1,16 +1,15 @@
 #ifndef TARGET_H
 #define TARGET_H
 
+#include <complex.h>
 #include <float.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 
-// TODO: this is a placeholder for target-specific definitions. In a real implementation, these would be determined based on the target architecture and platform.
-
 // Supported targets only:
 // - integer: at most 64 bits, 2's complement
-// - float: IEEE 754 binary32 (float) and binary64 (double)
+// - float & double: IEEE 754 binary32 (float) and binary64 (double)
 // - long double: one of IEEE 754 binary64, x87 80-bit extended, IEEE 754 binary128
 
 // 1: IEEE 754 binary64, 2: x87 80-bit extended, 3: IEEE 754 binary128
@@ -29,6 +28,7 @@
 #define normalize_char(c, count) ((count) == 1 ? (CHAR_IS_SIGNED ? (int)(signed char)(c) : (int)(unsigned char)(c)) : (int)(c))
 #define TARGET_IS_BIG_ENDIAN 0
 
+// TODO: this is a placeholder for target-specific definitions. In a real implementation, these would be determined based on the target architecture and platform.
 #define DEFAULT_INCLUDE_PATHS {"TODO"}
 #define COUNT_OF_DEFAULT_INCLUDE_PATHS 1
 #define DEFAULT_DEFINES {"TODO"}
@@ -109,7 +109,6 @@
 
 #define TARGET_PTRDIFF_MAX (TARGET_UMAX_OF_SIZE(POINTER_SIZE) >> 1)
 
-#include <complex.h>
 #ifdef __STDC_NO_COMPLEX__
 #define FLOAT_COMPLEX_SIZE (2 * sizeof(float))
 #define DOUBLE_COMPLEX_SIZE (2 * sizeof(double))
@@ -232,32 +231,47 @@ Integer float_to_integer(Float a, uint8_t count_of_bits, bool is_unsigned, TVSta
 Integer parse_literal_to_integer(const char* s, TVStatus* status);
 Float parse_literal_to_float(const char* s, TVStatus* status);
 
-typedef enum EscapeResult {
+typedef enum StringCharEscapeResult {
     ESC_OK,
-    ESC_UNKNOWN,           // \q              warning
-    ESC_NON_STANDARD,      // \e \( \{ \[ \%  warning
-    ESC_NO_HEX_DIGITS,     // \x              error
-    ESC_HEX_OUT_OF_RANGE,  // \x100           warning
-    ESC_OCT_OUT_OF_RANGE,  // \777            warning
-    ESC_UCN_INCOMPLETE,    // \u12            error
-    ESC_UCN_INVALID,       // \u0041 \ud800   error
-    ESC_UCN_UNSUPPORTED,   // not support UCN warning
-} EscapeResult;
-
-typedef enum CharResult {
-    CHAR_OK,
-    CHAR_EMPTY,     // ''      error
-    CHAR_MULTI,     // 'ab'    warning
-    CHAR_TOO_LONG,  // 'abcde' warning
-} CharResult;
+    ESC_UNKNOWN,             // \q             warning
+    ESC_NON_STANDARD,        // \e \( \{ \[ \% warning
+    ESC_NO_HEX_DIGITS,       // \x             error
+    ESC_HEX_OUT_OF_RANGE,    // \x100          warning
+    ESC_OCT_OUT_OF_RANGE,    // \777           warning
+    ESC_UCN_INCOMPLETE,      // \u12           error
+    ESC_UCN_INVALID,         // \u0041 \ud800  error
+    ESC_UCN_UNSUPPORTED,     // UCN in ASCII   warning
+    LITERAL_NOT_TERMINATED,  // "abc           error
+    CHAR_EMPTY,              // ''             error
+    CHAR_MULTI,              // 'ab'           warning
+    CHAR_TOO_LONG,           // 'abcde'        warning
+} StringCharEscapeResult;
 
 typedef struct StringLiteral {
     const char* data;
     size_t length;
 } StringLiteral;
 
-int decode_escape_char(const char* s, size_t* pos, size_t* next, EscapeResult* result);
-unsigned int decode_literal_char(const char* s, size_t* pos, EscapeResult* result);
-StringLiteral* decode_string_literal(const char* s, size_t* pos, void report_error(EscapeResult result, size_t pos));
+#define is_invalid_ucn(v) (((v) < 0xA0 && (v) != 0x24 && (v) != 0x40 && (v) != 0x60) || ((v) >= 0xD800 && (v) <= 0xDFFF) || (v) > 0x10FFFF)
+#define is_error_escape(e) ((e) == ESC_NO_HEX_DIGITS || (e) == ESC_UCN_INCOMPLETE || (e) == ESC_UCN_INVALID || (e) == LITERAL_NOT_TERMINATED || (e) == CHAR_EMPTY)
+
+typedef enum Charset {
+    CHARSET_ASCII,
+    CHARSET_UTF8,
+    CHARSET_UTF16,
+    CHARSET_UTF32,
+} Charset;
+#define TARGET_EXEC_CHARSET CHARSET_UTF8
+
+typedef struct CharLiteral {
+    uint32_t value;
+    bool is_raw;
+} CharLiteral;
+
+CharLiteral read_source_char(const char* s, size_t* pos, StringCharEscapeResult* result);
+size_t encode_literal_char(CharLiteral c, unsigned char out[4]);
+int decode_char_literal(const char* s, bool* has_error, void report_error(StringCharEscapeResult result, size_t pos, void* ctx), void* ctx);
+StringLiteral decode_string_literal(const char* s, void report_error(StringCharEscapeResult result, size_t pos, void* ctx), void* ctx);
+const char* escape_message(StringCharEscapeResult result);
 
 #endif  // TARGET_H
