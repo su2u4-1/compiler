@@ -255,7 +255,6 @@ static void output_primary_expression(FILE* out, AST_PrimaryExpression* node, si
 static void output_decl_stmt(FILE* out, AST_DeclStmt* node, size_t indent);
 static void output_statement(FILE* out, AST_Statement* node, size_t indent);
 static void output_struct_decl(FILE* out, AST_StructDecl* node, size_t indent);
-static void output_specifier_qualifier(FILE* out, AST_SpecifierQualifier* node, size_t indent);
 static void output_type_name(FILE* out, AST_TypeName* node, size_t indent);
 static void output_pointer(FILE* out, AST_Pointer* node, size_t indent);
 static void output_initializer_item(FILE* out, AST_InitializerItem* node, size_t indent);
@@ -518,7 +517,7 @@ static void output_statement(FILE* out, AST_Statement* node, size_t indent) {
 static void output_struct_decl(FILE* out, AST_StructDecl* node, size_t indent) {
     pass_through(node->is_static_assert_decl, output_static_assert_decl, node->decl.static_assert_decl);
     start("StructDecl");
-    output_list("spec_qual_list", AST_SpecifierQualifier*, output_specifier_qualifier, node->decl.general_struct_decl.spec_qual_list, 1);
+    output_list("spec_qual_list", AST_DeclSpec*, output_decl_spec, node->decl.general_struct_decl.spec_qual_list, 1);
     print(indent + 1, "struct_declarators: [\n");
     foreach (AST_StructDeclarator*, decl, node->decl.general_struct_decl.struct_declarators) {
         if (open_node("StructDeclarator", decl, 2)) {
@@ -532,16 +531,9 @@ static void output_struct_decl(FILE* out, AST_StructDecl* node, size_t indent) {
     end();
 }
 
-static void output_specifier_qualifier(FILE* out, AST_SpecifierQualifier* node, size_t indent) {
-    pass_through(node->is_type_spec, output_type_spec, node->spec.type_spec);
-    start("SpecifierQualifier");
-    output_str("type_qualifier", node->spec.type_qualifier, 1);
-    end();
-}
-
 static void output_type_name(FILE* out, AST_TypeName* node, size_t indent) {
     start("TypeName");
-    output_list("spec_qual_list", AST_SpecifierQualifier*, output_specifier_qualifier, node->spec_qual_list, 1);
+    output_list("spec_qual_list", AST_DeclSpec*, output_decl_spec, node->spec_qual_list, 1);
     output_node(output_declarator, node->abs_declarator, 1);
     end();
 }
@@ -939,22 +931,14 @@ static void print_assignment_expression(FILE* out, AST_AssignmentExpression* nod
     }
 }
 
-static void print_specifier_qualifier(FILE* out, AST_SpecifierQualifier* node, size_t indent) {
-    check_null("SpecifierQualifier");
-    if (node->is_type_spec)
-        print_type_spec(out, node->spec.type_spec, indent);
-    else
-        fputs(node->spec.type_qualifier, out);
-}
-
 static void print_struct_decl(FILE* out, AST_StructDecl* node, size_t indent) {
     check_null("StructDecl");
     if (node->is_static_assert_decl) {
         print_static_assert_decl(out, node->decl.static_assert_decl);
     } else {
-        foreach (AST_SpecifierQualifier*, spec, node->decl.general_struct_decl.spec_qual_list) {
+        foreach (AST_DeclSpec*, spec, node->decl.general_struct_decl.spec_qual_list) {
             if (spec__n != spec__l->head) fputs(" ", out);
-            print_specifier_qualifier(out, spec, indent);
+            print_decl_spec(out, spec, indent);
         }
         if (!list_empty(node->decl.general_struct_decl.struct_declarators)) {
             fputc(' ', out);
@@ -1020,9 +1004,9 @@ static void print_type_spec(FILE* out, AST_TypeSpec* node, size_t indent) {
 
 static void print_type_name(FILE* out, AST_TypeName* node) {
     check_null("TypeName");
-    foreach (AST_SpecifierQualifier*, spec, node->spec_qual_list) {
+    foreach (AST_DeclSpec*, spec, node->spec_qual_list) {
         if (spec__n != spec__l->head) fputs(" ", out);
-        print_specifier_qualifier(out, spec, 0);
+        print_decl_spec(out, spec, 0);
     }
     AST_Declarator* decl = node->abs_declarator;
     if (decl != NULL && (decl->pointer != NULL || decl->direct_declarator != NULL)) {

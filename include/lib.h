@@ -105,7 +105,6 @@ enum {
     LIST_TYPE_AST_Enumerator,
     LIST_TYPE_AST_InitializerItem,
     LIST_TYPE_AST_Designator,
-    LIST_TYPE_AST_SpecifierQualifier,
     LIST_TYPE_AST_StructDeclarator,
     LIST_TYPE_AST_DeclStmt,
     LIST_TYPE_AST_AssignmentExpression,
@@ -134,7 +133,6 @@ typedef struct AST_StructDecl AST_StructDecl;
 typedef struct AST_Enumerator AST_Enumerator;
 typedef struct AST_InitializerItem AST_InitializerItem;
 typedef struct AST_Designator AST_Designator;
-typedef struct AST_SpecifierQualifier AST_SpecifierQualifier;
 typedef struct AST_StructDeclarator AST_StructDeclarator;
 typedef struct AST_DeclStmt AST_DeclStmt;
 typedef struct AST_AssignmentExpression AST_AssignmentExpression;
@@ -166,7 +164,6 @@ typedef struct IR_Expression IR_Expression;
         AST_Enumerator*: LIST_TYPE_AST_Enumerator,  \
         AST_InitializerItem*: LIST_TYPE_AST_InitializerItem,  \
         AST_Designator*: LIST_TYPE_AST_Designator,  \
-        AST_SpecifierQualifier*: LIST_TYPE_AST_SpecifierQualifier,  \
         AST_StructDeclarator*: LIST_TYPE_AST_StructDeclarator,  \
         AST_DeclStmt*: LIST_TYPE_AST_DeclStmt,  \
         AST_AssignmentExpression*: LIST_TYPE_AST_AssignmentExpression,  \
@@ -197,7 +194,6 @@ typedef List List_AST_StructDecl;
 typedef List List_AST_Enumerator;
 typedef List List_AST_InitializerItem;
 typedef List List_AST_Designator;
-typedef List List_AST_SpecifierQualifier;
 typedef List List_AST_StructDeclarator;
 typedef List List_AST_DeclStmt;
 typedef List List_AST_AssignmentExpression;

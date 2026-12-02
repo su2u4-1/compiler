@@ -746,21 +746,21 @@ static AST_Statement* parse_statement(Parser* parser) {
 }
 
 static AST_TypeSpec* parse_type_specifier(Parser* parser);
-static list(AST_SpecifierQualifier*) parse_spec_qual_list(Parser* parser) {
+static list(AST_DeclSpec*) parse_spec_qual_list(Parser* parser) {
     Token* t = peek(parser);
-    list(AST_SpecifierQualifier*) spec_qual_list = create_list(AST_SpecifierQualifier*);
+    list(AST_DeclSpec*) spec_qual_list = create_list(AST_DeclSpec*);
     bool seen_type = false;
     while (true) {
         t = peek(parser);
-        AST_SpecifierQualifier* spec_qual = create_struct(AST_SpecifierQualifier);
+        AST_DeclSpec* spec_qual = create_struct(AST_DeclSpec);
         spec_qual->token = t;
         if (is_type_qualifier_start(parser, false)) {
-            spec_qual->is_type_spec = false;
+            spec_qual->specifier_type = SPEC_KEYWORD;
             t = get(parser);  // consume type_qualifier
-            spec_qual->spec.type_qualifier = t->value;
+            spec_qual->specifier.keyword = t->value;
         } else if (is_type_specifier_start(parser, seen_type)) {
-            spec_qual->is_type_spec = true;
-            spec_qual->spec.type_spec = parse_type_specifier(parser);
+            spec_qual->specifier_type = SPEC_TYPE_SPEC;
+            spec_qual->specifier.type = parse_type_specifier(parser);
             seen_type = true;
         } else
             break;
@@ -802,7 +802,7 @@ static AST_StructDecl* parse_struct_decl(Parser* parser) {
         struct_decl->is_static_assert_decl = true;
         struct_decl->decl.static_assert_decl = parse_static_assert(parser, t);
     } else {
-        list(AST_SpecifierQualifier*) spec_qual_list = parse_spec_qual_list(parser);
+        list(AST_DeclSpec*) spec_qual_list = parse_spec_qual_list(parser);
         list(AST_StructDeclarator*) struct_declarators = NULL;
         if (!check(parser, TOKEN_SYMBOL, SYMBOL_SEMICOLON)) {
             struct_declarators = create_list(AST_StructDeclarator*);
@@ -828,8 +828,8 @@ static AST_StructDecl* parse_struct_decl(Parser* parser) {
             } while (match(parser, TOKEN_SYMBOL, SYMBOL_COMMA));
         } else {
             bool has_struct_or_union = false;
-            foreach (AST_SpecifierQualifier*, spec_qual, spec_qual_list) {
-                if (spec_qual->is_type_spec && spec_qual->spec.type_spec->spec_type == TYPE_SPEC_STRUCT_UNION) {
+            foreach (AST_DeclSpec*, spec_qual, spec_qual_list) {
+                if (spec_qual->specifier_type == SPEC_TYPE_SPEC && spec_qual->specifier.type->spec_type == TYPE_SPEC_STRUCT_UNION) {
                     has_struct_or_union = true;
                     goto skip_foreach_in_parse_struct_decl;
                 }

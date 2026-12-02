@@ -314,8 +314,22 @@ static IR_Enum* analyze_enum(Semantic* ctx, list(AST_Enumerator*) enumerators, T
     return NULL;  // placeholder
 }
 
+static DeclSpecInfo* analyze_decl_specs(Semantic* ctx, list(AST_DeclSpec*) decl_specs);
+static Token* analyze_declarator(Semantic* ctx, AST_Declarator* node, IR_Type* base, IR_Type** out_type);
 static IR_Type* analyze_type_name(Semantic* ctx, AST_TypeName* node) {
-    return NULL;  // placeholder
+    DeclSpecInfo* info = analyze_decl_specs(ctx, node->spec_qual_list);
+    if (info == NULL) return NULL;
+    assert(info->storage == NULL);
+    assert(info->align == 0);
+    assert(info->align_keyword == NULL);
+    assert(info->is_inline == false);
+    assert(info->is_noreturn == false);
+    assert(info->is_thread_local == false);
+    if (node->abs_declarator == NULL) return info->type;
+    IR_Type* out_type = NULL;
+    Token* t = analyze_declarator(ctx, node->abs_declarator, info->type, &out_type);
+    assert(t == NULL);
+    return out_type;
 }
 
 static DeclSpecInfo* analyze_decl_specs(Semantic* ctx, list(AST_DeclSpec*) decl_specs) {
@@ -666,7 +680,6 @@ static IR_Type* analyze_array_suffix(Semantic* ctx, AST_DirectDeclarator* node, 
     return type;
 }
 
-static Token* analyze_declarator(Semantic* ctx, AST_Declarator* node, IR_Type* base, IR_Type** out_type);
 static IR_Type* analyze_func_suffix(Semantic* ctx, AST_DirectDeclarator* node, IR_Type* base) {
     assert(node != NULL);
     assert(node->token != NULL);

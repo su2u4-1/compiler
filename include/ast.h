@@ -14,7 +14,6 @@ typedef struct AST_Statement AST_Statement;
 typedef struct AST_Enumerator AST_Enumerator;
 typedef struct AST_StructDeclarator AST_StructDeclarator;
 typedef struct AST_StructDecl AST_StructDecl;
-typedef struct AST_SpecifierQualifier AST_SpecifierQualifier;
 typedef struct AST_TypeName AST_TypeName;
 typedef struct AST_ParamDecl AST_ParamDecl;
 typedef struct AST_Designator AST_Designator;
@@ -294,7 +293,7 @@ struct AST_StructDecl {
     Token* token;
     union {
         struct {
-            list(AST_SpecifierQualifier*) spec_qual_list;
+            list(AST_DeclSpec*) spec_qual_list;
             list(AST_StructDeclarator*) struct_declarators;
         } general_struct_decl;
         AST_StaticAssertDecl* static_assert_decl;
@@ -302,18 +301,9 @@ struct AST_StructDecl {
     bool is_static_assert_decl;
 };
 
-struct AST_SpecifierQualifier {
-    Token* token;
-    union {
-        AST_TypeSpec* type_spec;
-        string type_qualifier;
-    } spec;
-    bool is_type_spec;
-};
-
 struct AST_TypeName {
     Token* token;
-    list(AST_SpecifierQualifier*) spec_qual_list;
+    list(AST_DeclSpec*) spec_qual_list;
     AST_AbsDeclarator* abs_declarator;
 };
 
