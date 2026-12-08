@@ -332,8 +332,280 @@ static IR_Expression* analyze_assignment_expression(Semantic* ctx, AST_Assignmen
     return NULL;  // placeholder
 }
 
-static list(IR_Statement*) analyze_statement(Semantic* ctx, AST_Statement* node) {
+static IR_Expression* analyze_expression(Semantic* ctx, list(AST_AssignmentExpression*) exprs) {
     return NULL;  // placeholder
+}
+
+static IR_Statement* analyze_statement(Semantic* ctx, AST_Statement* node);
+static IR_Statement* analyze_label_stmt(Semantic* ctx, AST_LabeledStatement* node) {
+    assert(node != NULL);
+    assert(node->token != NULL);
+
+    IR_Statement* stmt = create_struct(IR_Statement);
+    stmt->token = node->token;
+    switch (node->label_type) {
+        case LABEL_IDENTIFIER:
+            stmt->stmt_type = IR_STMT_ID_LABEL;
+            stmt->stmt.id_label.symbol = declare_name(ctx, node->label.identifier, NULL, SYMBOL_LABEL, NULL);
+            stmt->stmt.id_label.stmt = analyze_statement(ctx, node->stmt);
+            break;
+        case LABEL_CASE:
+            stmt->stmt_type = IR_STMT_CASE_LABEL;
+            IR_Expression* expr = analyze_conditional_expression(ctx, node->label.case_stmt);
+            if (expr == NULL)
+                return NULL;
+            if (!eval_const_int(expr, &stmt->stmt.case_label.value)) {
+                semantic_error(node->label.case_stmt->token, "Case label expression is not a constant integer");
+                return NULL;
+            }
+            if (ctx->switch_stmt == NULL) {
+                semantic_error(node->token, "Case label not within a switch statement");
+                return NULL;
+            } else {
+                foreach (IR_Statement*, s, ctx->switch_stmt->stmt.switch_stmt.cases) {
+                    if (s->stmt.case_label.value == stmt->stmt.case_label.value) {
+                        semantic_error(node->label.case_stmt->token, "Duplicate case label value");
+                        return NULL;
+                    }
+                }
+                append(ctx->switch_stmt->stmt.switch_stmt.cases, stmt);
+            }
+            stmt->stmt.case_label.stmt = analyze_statement(ctx, node->stmt);
+            break;
+        case LABEL_DEFAULT:
+            stmt->stmt_type = IR_STMT_DEFAULT_LABEL;
+            if (ctx->switch_stmt == NULL) {
+                semantic_error(node->token, "Default label not within a switch statement");
+                return NULL;
+            } else if (ctx->switch_stmt->stmt.switch_stmt.default_stmt != NULL) {
+                semantic_error(node->token, "Multiple default labels in one switch statement");
+                return NULL;
+            } else
+                ctx->switch_stmt->stmt.switch_stmt.default_stmt = stmt;
+            stmt->stmt.default_label = analyze_statement(ctx, node->stmt);
+            break;
+        default: assert(false); return NULL;
+    }
+
+    return stmt;
+}
+
+static list(IR_Decl*) analyze_var_decl(Semantic* ctx, AST_VarDecl* node);
+static IR_CompoundStatement* analyze_compound_stmt(Semantic* ctx, list(AST_DeclStmt*) stmts, Token* token, IR_Scope* scope) {
+    IR_CompoundStatement* result = create_struct(IR_CompoundStatement);
+    result->token = token;
+    result->statements = create_list(IR_Statement*);
+    result->scope = scope;
+
+    IR_Scope* prev_scope = ctx->scope;
+    ctx->scope = scope;
+    foreach (AST_DeclStmt*, item, stmts) {
+        if (item->is_var_decl) {
+            foreach (IR_Decl*, decl, analyze_var_decl(ctx, item->item.var_decl)) {
+                IR_Statement* stmt = create_struct(IR_Statement);
+                *stmt = (IR_Statement){.token = decl->token, .stmt.decl = decl, .stmt_type = IR_STMT_DECL};
+                append(result->statements, stmt);
+            }
+        } else {
+            IR_Statement* stmt = analyze_statement(ctx, item->item.statement);
+            if (stmt != NULL)
+                append(result->statements, stmt);
+        }
+    }
+    ctx->scope = prev_scope;
+
+    return result;
+}
+
+static IR_Statement* analyze_expression_stmt(Semantic* ctx, list(AST_AssignmentExpression*) exprs, Token* token) {
+    if (list_empty(exprs)) {
+        IR_Statement* stmt = create_struct(IR_Statement);
+        stmt->token = token;
+        stmt->stmt_type = IR_STMT_EXPRESSION;
+        stmt->stmt.expr = NULL;
+        return stmt;
+    }
+    IR_Expression* expr = analyze_expression(ctx, exprs);
+    IR_Statement* stmt = create_struct(IR_Statement);
+    if (expr == NULL)
+        stmt->token = token;
+    else
+        stmt->token = expr->token;
+    stmt->stmt_type = IR_STMT_EXPRESSION;
+    stmt->stmt.expr = expr;
+    return stmt;
+}
+
+static IR_Statement* analyze_selection_stmt(Semantic* ctx, AST_SelectionStatement* node) {
+    assert(node != NULL);
+    assert(node->token != NULL);
+
+    IR_Statement* stmt = create_struct(IR_Statement);
+    stmt->token = node->token;
+    if (node->is_switch) {
+        stmt->stmt_type = IR_STMT_SWITCH;
+        stmt->stmt.switch_stmt.cases = create_list(IR_Statement*);
+        stmt->stmt.switch_stmt.default_stmt = NULL;
+        stmt->stmt.switch_stmt.cond_expr = analyze_expression(ctx, node->selection.switch_stmt.cond_expr);
+        IR_Statement* temp = ctx->switch_stmt;
+        ctx->switch_stmt = stmt;
+        IR_Statement* body = analyze_statement(ctx, node->selection.switch_stmt.stmt);
+        ctx->switch_stmt = temp;
+        if (body == NULL) return NULL;
+        stmt->stmt.switch_stmt.body = body;
+    } else {
+        assert(node->selection.if_stmt.cond_expr != NULL);
+        assert(node->selection.if_stmt.then_stmt != NULL);
+        stmt->stmt_type = IR_STMT_IF;
+        stmt->stmt.if_stmt.cond_expr = analyze_expression(ctx, node->selection.if_stmt.cond_expr);
+        stmt->stmt.if_stmt.then_stmt = analyze_statement(ctx, node->selection.if_stmt.then_stmt);
+        stmt->stmt.if_stmt.else_stmt = NULL;
+        if (node->selection.if_stmt.else_stmt != NULL)
+            stmt->stmt.if_stmt.else_stmt = analyze_statement(ctx, node->selection.if_stmt.else_stmt);
+    }
+    return stmt;
+}
+
+static IR_Statement* analyze_iteration_stmt(Semantic* ctx, AST_IterationStatement* node) {
+    assert(node != NULL);
+    assert(node->token != NULL);
+
+    IR_Statement* stmt = create_struct(IR_Statement);
+    stmt->token = node->token;
+    stmt->stmt_type = IR_STMT_DO_WHILE;
+    switch (node->loop_type) {
+        case LOOP_WHILE:
+            stmt->stmt_type = IR_STMT_WHILE;
+            __attribute__((fallthrough));
+        case LOOP_DO_WHILE:
+            stmt->stmt.while_stmt.cond_expr = analyze_expression(ctx, node->loop.while_stmt.expr);
+            IR_Statement* temp1 = ctx->loop_stmt;
+            ctx->loop_stmt = stmt;
+            stmt->stmt.while_stmt.body = analyze_statement(ctx, node->loop.while_stmt.stmt);
+            ctx->loop_stmt = temp1;
+            if (stmt->stmt.while_stmt.cond_expr == NULL) return NULL;
+            break;
+        case LOOP_FOR:
+            ctx->scope = create_scope(ctx->scope, SCOPE_BLOCK);
+            stmt->stmt_type = IR_STMT_FOR;
+            stmt->stmt.for_stmt.init_decls = NULL;
+            stmt->stmt.for_stmt.init_expr = NULL;
+            bool has_error = false;
+            if (node->loop.for_stmt.is_init_decl) {
+                AST_VarDecl* init_decl = node->loop.for_stmt.init.init_decl;
+                if (!init_decl->is_static_assert_decl) {
+                    foreach (AST_DeclSpec*, spec, init_decl->decl.general_decl.decl_specs) {
+                        if (spec->specifier_type != SPEC_KEYWORD) continue;
+                        string keyword = spec->specifier.keyword;
+                        if (keyword == KEYWORD_TYPEDEF || keyword == KEYWORD_EXTERN || keyword == KEYWORD_STATIC || keyword == KEYWORD_THREAD_LOCAL) {
+                            semantic_error(spec->token, "Invalid storage class in for loop initialization");
+                            has_error = true;
+                        }
+                    }
+                }
+                list(IR_Decl*) decls = analyze_var_decl(ctx, init_decl);
+                foreach (IR_Decl*, decl, decls) {
+                    if (decl->is_func_proto) {
+                        semantic_error(decl->token, "Function prototype is not allowed in for loop initialization");
+                        has_error = true;
+                    }
+                }
+                stmt->stmt.for_stmt.init_decls = decls;
+            } else {
+                stmt->stmt.for_stmt.init_expr = analyze_expression(ctx, node->loop.for_stmt.init.init_expr);
+                if (stmt->stmt.for_stmt.init_expr == NULL && !list_empty(node->loop.for_stmt.init.init_expr)) has_error = true;
+            }
+            stmt->stmt.for_stmt.cond_expr = analyze_expression(ctx, node->loop.for_stmt.cond_expr);
+            if (stmt->stmt.for_stmt.cond_expr == NULL && !list_empty(node->loop.for_stmt.cond_expr)) has_error = true;
+            stmt->stmt.for_stmt.incr_expr = analyze_expression(ctx, node->loop.for_stmt.loop_expr);
+            if (stmt->stmt.for_stmt.incr_expr == NULL && !list_empty(node->loop.for_stmt.loop_expr)) has_error = true;
+            IR_Statement* temp2 = ctx->loop_stmt;
+            ctx->loop_stmt = stmt;
+            stmt->stmt.for_stmt.body = analyze_statement(ctx, node->loop.for_stmt.stmt);
+            ctx->loop_stmt = temp2;
+            ctx->scope = ctx->scope->parent;
+            if (has_error) return NULL;
+            break;
+        default: assert(false); return NULL;
+    }
+    return stmt;
+}
+
+static IR_Statement* analyze_jump_stmt(Semantic* ctx, AST_JumpStatement* node) {
+    assert(node != NULL);
+    assert(node->token != NULL);
+
+    IR_Statement* stmt = create_struct(IR_Statement);
+    stmt->token = node->token;
+    switch (node->jump_type) {
+        case JUMP_GOTO:
+            stmt->stmt_type = IR_STMT_GOTO;
+            stmt->stmt.goto_label = NULL;
+            assert(ctx->func != NULL);
+            break;
+        case JUMP_CONTINUE:
+            stmt->stmt_type = IR_STMT_CONTINUE;
+            stmt->stmt.continue_ = NULL;
+            if (ctx->loop_stmt == NULL) {
+                semantic_error(node->token, "Continue statement not within a loop");
+                return NULL;
+            }
+            break;
+        case JUMP_BREAK:
+            stmt->stmt_type = IR_STMT_BREAK;
+            stmt->stmt.break_ = NULL;
+            if (ctx->loop_stmt == NULL && ctx->switch_stmt == NULL) {
+                semantic_error(node->token, "Break statement not within a loop or switch");
+                return NULL;
+            }
+            break;
+        case JUMP_RETURN:
+            assert(ctx->func != NULL);
+            stmt->stmt_type = IR_STMT_RETURN;
+            stmt->stmt.return_expr = NULL;
+            if (!list_empty(node->jump.expr)) {
+                stmt->stmt.return_expr = analyze_expression(ctx, node->jump.expr);
+                if (stmt->stmt.return_expr == NULL)
+                    return NULL;
+            }
+            if (stmt->stmt.return_expr != NULL && ctx->func->proto->return_type->type_kind != TYPE_VOID) {
+                IR_Type* type = compatible_type(ctx->func->proto->return_type, stmt->stmt.return_expr->type, false);
+                if (type == NULL) {
+                    semantic_error(node->token, "Return statement does not match function return type");
+                    return NULL;
+                }
+                stmt->stmt.return_expr = convert_for_assignment(ctx, stmt->stmt.return_expr, ctx->func->proto->return_type, node->token);
+            } else if (ctx->func->proto->return_type->type_kind != TYPE_VOID && (stmt->stmt.return_expr == NULL || stmt->stmt.return_expr->type->type_kind == TYPE_VOID))
+                semantic_warn(node->token, "Return statement has no expression in a non-void function");
+            else if (ctx->func->proto->return_type->type_kind == TYPE_VOID && stmt->stmt.return_expr != NULL && stmt->stmt.return_expr->type->type_kind != TYPE_VOID)
+                semantic_warn(node->token, "Return statement has an expression in a void function");
+            else
+                assert((stmt->stmt.return_expr == NULL || stmt->stmt.return_expr->type->type_kind == TYPE_VOID) && ctx->func->proto->return_type->type_kind == TYPE_VOID);
+            break;
+        default: assert(false); return NULL;
+    }
+    return stmt;
+}
+
+static IR_Statement* analyze_statement(Semantic* ctx, AST_Statement* node) {
+    assert(node != NULL);
+    assert(node->token != NULL);
+
+    switch (node->stmt_type) {
+        case STMT_LABELED: return analyze_label_stmt(ctx, node->stmt.label);
+        case STMT_COMPOUND: {
+            IR_Statement* stmt = create_struct(IR_Statement);
+            stmt->token = node->token;
+            stmt->stmt_type = IR_STMT_COMPOUND;
+            stmt->stmt.compound_stmt = analyze_compound_stmt(ctx, node->stmt.compound, node->token, create_scope(ctx->scope, SCOPE_BLOCK));
+            return stmt;
+        }
+        case STMT_EXPRESSION: return analyze_expression_stmt(ctx, node->stmt.expression, node->token);
+        case STMT_SELECTION: return analyze_selection_stmt(ctx, node->stmt.selection);
+        case STMT_ITERATION: return analyze_iteration_stmt(ctx, node->stmt.iteration);
+        case STMT_JUMP: return analyze_jump_stmt(ctx, node->stmt.jump);
+        default: assert(false); return NULL;
+    }
 }
 
 static void analyze_static_assert_decl(Semantic* ctx, AST_StaticAssertDecl* node);
@@ -1436,30 +1708,17 @@ static IR_FuncDef* analyze_func_decl(Semantic* ctx, AST_FuncDecl* node) {
     symbol->is_defined = true;
     IR_FuncDef* func = create_struct(IR_FuncDef);
     *func = (IR_FuncDef){.token = node->token, .proto = proto, .locals = create_list(IR_Symbol*), .labels = create_list(IR_Symbol*)};
+
     ctx->func = func;
-    ctx->scope = proto->scope;
-    list(IR_Statement*) stmts = create_list(IR_Statement*);
-    foreach (AST_DeclStmt*, item, node->body) {
-        if (item->is_var_decl) {
-            foreach (IR_Decl*, decl, analyze_var_decl(ctx, item->item.var_decl)) {
-                IR_Statement* stmt = create_struct(IR_Statement);
-                *stmt = (IR_Statement){.token = decl->token, .stmt.decl = decl, .stmt_type = IR_STMT_DECL};
-                append(stmts, stmt);
-            }
-        } else {
-            list(IR_Statement*) stmt_list = analyze_statement(ctx, item->item.statement);
-            foreach (IR_Statement*, stmt, stmt_list)
-                append(stmts, stmt);
-        }
-    }
-    func->body = create_struct(IR_CompoundStatement);
-    *func->body = (IR_CompoundStatement){.token = node->token, .statements = stmts, .scope = proto->scope};
+    proto->scope->kind = SCOPE_BLOCK;
+    func->body = analyze_compound_stmt(ctx, node->body, node->token, proto->scope);
+    ctx->func = NULL;
+
+    // TODO: handle goto-statement and label-statement
     foreach (IR_Symbol*, label, func->labels) {
         if (!label->is_defined)
             semantic_error(label->token, "Label is used but not defined");
     }
-    ctx->scope = proto->scope->parent;
-    ctx->func = NULL;
     return func;
 }
 

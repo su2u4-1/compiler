@@ -345,6 +345,8 @@ typedef struct Semantic {
     IR_TU* tu;
     IR_FuncDef* func;
     IR_Scope* scope;
+    IR_Statement* switch_stmt;
+    IR_Statement* loop_stmt;
     int error_count;
 } Semantic;
 
