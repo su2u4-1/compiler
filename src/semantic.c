@@ -112,7 +112,22 @@ static bool is_complete_type(IR_Type* type) {
         return true;
 }
 
-static IR_Type* compatible_type(IR_Type* a, IR_Type* b, bool a_is_lvalue) {
+static IR_Expression* value_convert(IR_Expression* expr) {
+    return NULL;  // placeholder
+}
+static IR_Type* integer_promote(IR_Type* type) {
+    return NULL;  // placeholder
+}
+static IR_Type* usual_arith_convert(IR_Type* a, IR_Type* b) {
+    return NULL;  // placeholder
+}
+static IR_Type* compatible_type(IR_Type* a, IR_Type* b, bool exact) {
+    return NULL;  // placeholder
+}
+static IR_Expression* cast_to(IR_Expression* expr, IR_Type* type) {
+    return NULL;  // placeholder
+}
+static IR_Expression* convert_for_assignment(Semantic* ctx, IR_Expression* expr, IR_Type* target_type, Token* token) {
     return NULL;  // placeholder
 }
 
@@ -130,10 +145,6 @@ static bool is_integer_type(IR_Type* type) {
     if (type->type_kind == TYPE_LONG_LONG) return true;
     if (type->type_kind == TYPE_U_LONG_LONG) return true;
     return false;
-}
-
-static IR_Expression* convert_for_assignment(Semantic* ctx, IR_Expression* expr, IR_Type* target_type, Token* token) {
-    return NULL;  // placeholder
 }
 
 static void update_cursor(InitCursor* cursor) {
@@ -324,6 +335,28 @@ static uintmax_t get_type_align(IR_Type* type) {
     }
 }
 
+static void analyze_generic_association(Semantic* ctx, AST_GenericAssociation* node) {}
+
+static IR_Expression* analyze_primary_expression(Semantic* ctx, AST_PrimaryExpression* node) {
+    return NULL;  // placeholder
+}
+
+static IR_Expression* analyze_postfix_expression(Semantic* ctx, AST_PostfixExpression* node) {
+    return NULL;  // placeholder
+}
+
+static IR_Expression* analyze_unary_expression(Semantic* ctx, AST_UnaryExpression* node) {
+    return NULL;  // placeholder
+}
+
+static IR_Expression* analyze_cast_expression(Semantic* ctx, AST_CastExpression* node) {
+    return NULL;  // placeholder
+}
+
+static IR_Expression* analyze_binary_expression(Semantic* ctx, AST_BinaryExpression* node) {
+    return NULL;  // placeholder
+}
+
 static IR_Expression* analyze_conditional_expression(Semantic* ctx, AST_ConditionalExpression* node) {
     return NULL;  // placeholder
 }
@@ -333,7 +366,28 @@ static IR_Expression* analyze_assignment_expression(Semantic* ctx, AST_Assignmen
 }
 
 static IR_Expression* analyze_expression(Semantic* ctx, list(AST_AssignmentExpression*) exprs) {
-    return NULL;  // placeholder
+    if (list_empty(exprs))
+        return NULL;
+    if (exprs->head == exprs->tail)
+        return analyze_assignment_expression(ctx, exprs->head->data);
+
+    list(IR_Expression*) ir_exprs = create_list(IR_Expression*);
+    bool has_expr = false;
+    IR_Expression* last_expr = NULL;
+    foreach (AST_AssignmentExpression*, expr, exprs) {
+        IR_Expression* ir_expr = analyze_assignment_expression(ctx, expr);
+        if (ir_expr != NULL) {
+            last_expr = ir_expr;
+            append(ir_exprs, ir_expr);
+        } else
+            has_expr = true;
+    }
+    if (has_expr)
+        return NULL;
+
+    IR_Expression* result = create_struct(IR_Expression);
+    *result = (IR_Expression){.token = last_expr->token, .type = last_expr->type, .expr_type = EXPR_COMMA, .is_lvalue = false, .expr.comma_exprs = ir_exprs};
+    return result;
 }
 
 static IR_Statement* analyze_statement(Semantic* ctx, AST_Statement* node);
@@ -569,8 +623,7 @@ static IR_Statement* analyze_jump_stmt(Semantic* ctx, AST_JumpStatement* node) {
                     return NULL;
             }
             if (stmt->stmt.return_expr != NULL && ctx->func->proto->return_type->type_kind != TYPE_VOID) {
-                IR_Type* type = compatible_type(ctx->func->proto->return_type, stmt->stmt.return_expr->type, false);
-                if (type == NULL) {
+                if (compatible_type(ctx->func->proto->return_type, stmt->stmt.return_expr->type, false) == NULL) {
                     semantic_error(node->token, "Return statement does not match function return type");
                     return NULL;
                 }
