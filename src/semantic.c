@@ -1,12 +1,14 @@
 #include "semantic.h"
 
 #include "lexer.h"
+#include "lib.h"
 #include "target.h"
 
 #define semantic_error(token, msg) report_error(ctx, (token), (msg), false)
 #define semantic_warn(token, msg) report_error(ctx, (token), (msg), true)
 #define is_char_type(type_) ((type_)->type_kind == TYPE_CHAR || (type_)->type_kind == TYPE_S_CHAR || (type_)->type_kind == TYPE_U_CHAR)
 #define type_size(type_) (((type_)->type_kind == TYPE_STRUCT || (type_)->type_kind == TYPE_UNION) ? (type_)->type.struct_union_type->size : (type_)->size)
+#define align_up(v, a) (((v) + (a) - 1) / (a) * (a))
 
 typedef struct {
     IR_Type* type;
@@ -114,6 +116,22 @@ static IR_Type* compatible_type(IR_Type* a, IR_Type* b, bool a_is_lvalue) {
     return NULL;  // placeholder
 }
 
+static bool is_integer_type(IR_Type* type) {
+    if (type->type_kind == TYPE_BOOL) return true;
+    if (type->type_kind == TYPE_CHAR) return true;
+    if (type->type_kind == TYPE_U_CHAR) return true;
+    if (type->type_kind == TYPE_S_CHAR) return true;
+    if (type->type_kind == TYPE_SHORT) return true;
+    if (type->type_kind == TYPE_U_SHORT) return true;
+    if (type->type_kind == TYPE_INT) return true;
+    if (type->type_kind == TYPE_U_INT) return true;
+    if (type->type_kind == TYPE_LONG) return true;
+    if (type->type_kind == TYPE_U_LONG) return true;
+    if (type->type_kind == TYPE_LONG_LONG) return true;
+    if (type->type_kind == TYPE_U_LONG_LONG) return true;
+    return false;
+}
+
 static IR_Expression* convert_for_assignment(Semantic* ctx, IR_Expression* expr, IR_Type* target_type, Token* token) {
     return NULL;  // placeholder
 }
@@ -129,18 +147,30 @@ static void update_cursor(InitCursor* cursor) {
         cursor->designator = designation->head;
 }
 
-static ListNode* find_member(IR_Type* type, string name) {
-    assert(type != NULL);
+static ListNode* find_member(list(IR_StructUnionDecl*) members, string name) {
     assert(name != NULL);
-    assert(type->type_kind == TYPE_STRUCT || type->type_kind == TYPE_UNION);
 
-    foreach (IR_StructUnionDecl*, decl, type->type.struct_union_type->members) {
+    foreach (IR_StructUnionDecl*, decl, members) {
         if (decl->name == name)
             return decl__n;
         if (decl->name == NULL && (decl->type->type_kind == TYPE_STRUCT || decl->type->type_kind == TYPE_UNION)) {
-            ListNode* node = find_member(decl->type, name);
+            ListNode* node = find_member(decl->type->type.struct_union_type->members, name);
             if (node != NULL)
                 return decl__n;
+        }
+    }
+    return NULL;
+}
+
+static IR_StructUnionDecl* find_duplicate_member(list(IR_StructUnionDecl*) outer, list(IR_StructUnionDecl*) inner) {
+    foreach (IR_StructUnionDecl*, decl, inner) {
+        if (decl->name != NULL) {
+            if (find_member(outer, decl->name) != NULL)
+                return decl;
+        } else if (decl->type->type_kind == TYPE_STRUCT || decl->type->type_kind == TYPE_UNION) {
+            IR_StructUnionDecl* dup = find_duplicate_member(outer, decl->type->type.struct_union_type->members);
+            if (dup != NULL)
+                return dup;
         }
     }
     return NULL;
@@ -302,20 +332,183 @@ static IR_Expression* analyze_assignment_expression(Semantic* ctx, AST_Assignmen
     return NULL;  // placeholder
 }
 
-static IR_Statement* analyze_statement(Semantic* ctx, AST_Statement* node) {
+static list(IR_Statement*) analyze_statement(Semantic* ctx, AST_Statement* node) {
     return NULL;  // placeholder
 }
 
+static void analyze_static_assert_decl(Semantic* ctx, AST_StaticAssertDecl* node);
+static DeclSpecInfo* analyze_decl_specs(Semantic* ctx, list(AST_DeclSpec*) decl_specs);
+static Token* analyze_declarator(Semantic* ctx, AST_Declarator* node, IR_Type* base, IR_Type** out_type);
 static IR_StructUnion* analyze_struct_union(Semantic* ctx, list(AST_StructDecl*) struct_decls, bool is_struct, Token* name) {
-    return NULL;  // placeholder
+    assert(struct_decls != NULL);
+
+    IR_StructUnion* struct_union = create_struct(IR_StructUnion);
+    *struct_union = (IR_StructUnion){.token = name, .name = name != NULL ? name->value : NULL, .size = 0, .align = 0, .members = create_list(IR_StructUnionDecl*)};
+    foreach (AST_StructDecl*, decl, struct_decls) {
+        if (struct_union->token == NULL)
+            struct_union->token = decl->token;
+        if (decl->is_static_assert_decl) {
+            analyze_static_assert_decl(ctx, decl->decl.static_assert_decl);
+            continue;
+        }
+        DeclSpecInfo* info = analyze_decl_specs(ctx, decl->decl.general_struct_decl.spec_qual_list);
+        if (info == NULL) continue;
+        assert(info->storage == NULL);
+        assert(info->align == 0);
+        assert(info->align_keyword == NULL);
+        assert(info->is_inline == false);
+        assert(info->is_noreturn == false);
+        assert(info->is_thread_local == false);
+
+        if (list_empty(decl->decl.general_struct_decl.struct_declarators)) {
+            bool is_anonymous = false;
+            foreach (AST_DeclSpec*, spec, decl->decl.general_struct_decl.spec_qual_list) {
+                if (spec->specifier_type == SPEC_TYPE_SPEC && spec->specifier.type->spec_type == TYPE_SPEC_STRUCT_UNION && spec->specifier.type->spec.struct_union_spec.identifier == NULL)
+                    is_anonymous = true;
+            }
+            if (!is_anonymous) {
+                if (info->type->type_kind == TYPE_STRUCT || info->type->type_kind == TYPE_UNION)
+                    semantic_warn(decl->token, "Declaration does not declare anything");
+                continue;
+            }
+            IR_StructUnionDecl* dup = find_duplicate_member(struct_union->members, info->type->type.struct_union_type->members);
+            if (dup != NULL) {
+                semantic_error(dup->token, "Duplicate struct/union member name");
+                continue;
+            }
+            IR_StructUnionDecl* member = create_struct(IR_StructUnionDecl);
+            *member = (IR_StructUnionDecl){.token = decl->token, .type = info->type, .name = NULL, .offset = 0, .bitfield_size = -1, .bit_offset = 0};
+            append(struct_union->members, member);
+            continue;
+        }
+
+        foreach (AST_StructDeclarator*, struct_decl, decl->decl.general_struct_decl.struct_declarators) {
+            IR_Type* out_type = NULL;
+            Token* t = NULL;
+            if (struct_decl->declarator != NULL) {
+                t = analyze_declarator(ctx, struct_decl->declarator, info->type, &out_type);
+                if (out_type == NULL) continue;
+                assert(t != NULL);
+                if (find_member(struct_union->members, t->value) != NULL) {
+                    semantic_error(t, "Duplicate struct/union member name");
+                    continue;
+                }
+            } else
+                out_type = info->type;
+
+            intmax_t bitfield_size = -1;
+            if (struct_decl->constant_expr != NULL) {
+                IR_Expression* expr = analyze_conditional_expression(ctx, struct_decl->constant_expr);
+                intmax_t v = 0;
+                if (expr == NULL)
+                    ;
+                else if (expr != NULL && !eval_const_int(expr, &v))
+                    semantic_error(struct_decl->constant_expr->token, "Bitfield size must be a constant integer expression");
+                else if (v < 0)
+                    semantic_error(struct_decl->constant_expr->token, "Bitfield size must be non-negative");
+                else if (v > (intmax_t)type_size(out_type) * 8)
+                    semantic_error(struct_decl->constant_expr->token, "Bitfield size exceeds the size of the member type");
+                else if (v == 0 && out_type->type_kind != TYPE_INT && out_type->type_kind != TYPE_U_INT)
+                    semantic_error(struct_decl->constant_expr->token, "Zero-width bitfield is only allowed for int or unsigned int");
+                else if (v > 0 && !is_integer_type(out_type))
+                    semantic_error(struct_decl->constant_expr->token, "Bitfield is only allowed for integer types");
+                else bitfield_size = v;
+            }
+
+            IR_StructUnionDecl* member = create_struct(IR_StructUnionDecl);
+            *member = (IR_StructUnionDecl){.token = struct_decl->token, .type = out_type, .name = t != NULL ? t->value : NULL, .offset = 0, .bitfield_size = bitfield_size, .bit_offset = 0};
+            append(struct_union->members, member);
+        }
+    }
+
+    uintmax_t bit_pos = 0;
+    uintmax_t max_size = 0;
+    uintmax_t max_align = 0;
+    foreach (IR_StructUnionDecl*, member, struct_union->members) {
+        uintmax_t size = get_type_size(member->type);
+        uintmax_t align = get_type_align(member->type);
+        uintmax_t unit = size * 8;
+        intmax_t bitfield_size = member->bitfield_size;
+        if (!is_struct) {
+            uintmax_t member_size = size;
+            if (bitfield_size >= 0)
+                member_size = align_up((uintmax_t)bitfield_size, 8) / 8;
+            if (member_size > max_size)
+                max_size = member_size;
+        } else if (bitfield_size < 0) {
+            if (align > 0)
+                bit_pos = align_up(bit_pos, align * 8);
+            member->offset = bit_pos / 8;
+            bit_pos += size * 8;
+        } else if (bitfield_size == 0) {
+            bit_pos = align_up(bit_pos, unit);
+            member->offset = bit_pos / 8;
+        } else {
+            if (bit_pos / unit != (bit_pos + (uintmax_t)bitfield_size - 1) / unit)
+                bit_pos = align_up(bit_pos, unit);
+            member->offset = bit_pos / unit * size;
+            member->bit_offset = (int)(bit_pos % unit);
+            bit_pos += (uintmax_t)bitfield_size;
+        }
+        bool is_unnamed_bitfield = member->name == NULL && bitfield_size >= 0;
+        if (!is_unnamed_bitfield && align > max_align)
+            max_align = align;
+    }
+
+    if (max_align == 0)
+        max_align = 1;
+    if (is_struct)
+        max_size = align_up(bit_pos, 8) / 8;
+    struct_union->size = align_up(max_size, max_align);
+    struct_union->align = max_align;
+
+    return struct_union;
 }
 
 static IR_Enum* analyze_enum(Semantic* ctx, list(AST_Enumerator*) enumerators, Token* name) {
-    return NULL;  // placeholder
+    assert(enumerators != NULL);
+    // TODO: handle the relaxation of enum type
+
+    IR_Enum* enum_type = create_struct(IR_Enum);
+    *enum_type = (IR_Enum){.token = name, .name = name != NULL ? name->value : NULL, .items = create_list(IR_EnumItem*)};
+    IR_Type* int_type = create_struct(IR_Type);
+    *int_type = (IR_Type){.token = NULL, .type_kind = TYPE_INT, .size = INT_SIZE, .align = INT_ALIGN};
+
+    intmax_t v = 0;
+    bool reported_overflow = false;
+    foreach (AST_Enumerator*, enumerator, enumerators) {
+        if (int_type->token == NULL)
+            int_type->token = enumerator->token;
+        if (enum_type->token == NULL)
+            enum_type->token = enumerator->token;
+        if (enumerator->constant_expr != NULL) {
+            intmax_t value = 0;
+            IR_Expression* expr = analyze_conditional_expression(ctx, enumerator->constant_expr);
+            if (expr == NULL)
+                ;
+            else if (!eval_const_int(expr, &value))
+                semantic_error(enumerator->token, "Enumerator value must be a constant integer expression");
+            else if (value < TARGET_INT_MIN || value > (intmax_t)TARGET_INT_MAX)
+                semantic_error(enumerator->token, "Enumerator value is out of range for int");
+            else v = value;
+        }
+        IR_Symbol* symbol = declare_name(ctx, enumerator->identifier, int_type, SYMBOL_ENUM_CONST, NULL);
+        if (symbol == NULL)
+            continue;
+        symbol->enum_value = v;
+        if (v < TARGET_INT_MIN || v > (intmax_t)TARGET_INT_MAX) {
+            if (!reported_overflow)
+                semantic_error(enumerator->token, "Enumerator value is out of range for int");
+            reported_overflow = true;
+            v = v < 0 ? TARGET_INT_MIN : (intmax_t)TARGET_INT_MAX;
+        } else v++;
+        IR_EnumItem* item = create_struct(IR_EnumItem);
+        *item = (IR_EnumItem){.token = symbol->token, .name = symbol->name, .value = symbol->enum_value};
+        append(enum_type->items, item);
+    }
+    return enum_type;
 }
 
-static DeclSpecInfo* analyze_decl_specs(Semantic* ctx, list(AST_DeclSpec*) decl_specs);
-static Token* analyze_declarator(Semantic* ctx, AST_Declarator* node, IR_Type* base, IR_Type** out_type);
 static IR_Type* analyze_type_name(Semantic* ctx, AST_TypeName* node) {
     DeclSpecInfo* info = analyze_decl_specs(ctx, node->spec_qual_list);
     if (info == NULL) return NULL;
@@ -925,7 +1118,7 @@ static void analyze_initializer_items(Semantic* ctx, IR_Type* type, InitCursor* 
                     continue;
                 }
                 assert(designator->designator.member->type == TOKEN_IDENTIFIER);
-                ListNode* member = find_member(type, designator->designator.member->value);
+                ListNode* member = find_member(type->type.struct_union_type->members, designator->designator.member->value);
                 if (member == NULL) {
                     semantic_error(designator->token, "Member designator does not match any member of struct/union");
                     analyze_error_initializer(ctx, item->initializer);
@@ -1254,8 +1447,8 @@ static IR_FuncDef* analyze_func_decl(Semantic* ctx, AST_FuncDecl* node) {
                 append(stmts, stmt);
             }
         } else {
-            IR_Statement* stmt = analyze_statement(ctx, item->item.statement);
-            if (stmt != NULL)
+            list(IR_Statement*) stmt_list = analyze_statement(ctx, item->item.statement);
+            foreach (IR_Statement*, stmt, stmt_list)
                 append(stmts, stmt);
         }
     }
