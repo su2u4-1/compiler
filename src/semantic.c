@@ -369,7 +369,7 @@ static IR_Expression* analyze_expression(Semantic* ctx, list(AST_AssignmentExpre
     if (list_empty(exprs))
         return NULL;
     if (exprs->head == exprs->tail)
-        return analyze_assignment_expression(ctx, exprs->head->data);
+        return analyze_assignment_expression(ctx, peek_front(exprs, AST_AssignmentExpression*));
 
     list(IR_Expression*) ir_exprs = create_list(IR_Expression*);
     bool has_expr = false;

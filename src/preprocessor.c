@@ -58,7 +58,7 @@ static bool cond_active(ppContext* ctx) {
     assert(ctx != NULL);
     if (list_empty(ctx->cond_stack))
         return true;
-    return ((ppCondFrame*)ctx->cond_stack->tail->data)->active;
+    return peek_back(ctx->cond_stack, ppCondFrame*)->active;
 }
 
 static bool expect_token(ppContext* ctx, char* message, size_t line, size_t column, ppTokenType type, string value) {
@@ -443,7 +443,7 @@ static list(ppToken*) paste_macro_body(ppContext* ctx, ppMacro* macro, list(list
         }
     }
     if (name->at_line_start && !list_empty(result))
-        ((ppToken*)result->head->data)->at_line_start = true;
+        peek_front(result, ppToken*)->at_line_start = true;
     return result;
 }
 
@@ -944,7 +944,7 @@ static void handle_directive(ppContext* ctx) {
             preprocessor_error("#elif without #if", directive->line, directive->column);
             return;
         }
-        ppCondFrame* frame = (ppCondFrame*)ctx->cond_stack->tail->data;
+        ppCondFrame* frame = peek_back(ctx->cond_stack, ppCondFrame*);
         if (frame->in_else) {
             preprocessor_error("#elif after #else", directive->line, directive->column);
             return;
@@ -963,7 +963,7 @@ static void handle_directive(ppContext* ctx) {
             preprocessor_error("#else without #if", directive->line, directive->column);
             return;
         }
-        ppCondFrame* frame = (ppCondFrame*)ctx->cond_stack->tail->data;
+        ppCondFrame* frame = peek_back(ctx->cond_stack, ppCondFrame*);
         if (frame->in_else) {
             preprocessor_error("#else after #else", directive->line, directive->column);
             return;
@@ -976,16 +976,7 @@ static void handle_directive(ppContext* ctx) {
             preprocessor_error("#endif without #if", directive->line, directive->column);
             return;
         }
-        if (ctx->cond_stack->head == ctx->cond_stack->tail) {
-            ctx->cond_stack->head = NULL;
-            ctx->cond_stack->tail = NULL;
-        } else {
-            ListNode* n = ctx->cond_stack->head;
-            while (n->next != ctx->cond_stack->tail)
-                n = n->next;
-            n->next = NULL;
-            ctx->cond_stack->tail = n;
-        }
+        pop_back(ctx->cond_stack, ppCondFrame*);
     } else if (directive->value == P_INCLUDE) {
         list(ppToken*) tokens = create_list(ppToken*);
         int expansions = 0;
