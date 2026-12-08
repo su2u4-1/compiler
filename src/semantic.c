@@ -77,7 +77,7 @@ static IR_Symbol* create_symbol(Token* token, string name, IR_Type* type, IR_Sym
     return symbol;
 }
 
-static IR_Symbol* find_symbol(IR_Scope* scope, string name, bool search_names) {
+static IR_Symbol* find_symbol(IR_Scope* scope, string name, bool search_names, bool current_only) {
     assert(scope != NULL);
     assert(name != NULL);
     IR_Scope* s = scope;
@@ -86,6 +86,8 @@ static IR_Symbol* find_symbol(IR_Scope* scope, string name, bool search_names) {
             if (symbol->name == name)
                 return symbol;
         }
+        if (current_only)
+            break;
         s = s->parent;
     }
     return NULL;
@@ -144,6 +146,27 @@ static bool is_integer_type(IR_Type* type) {
     if (type->type_kind == TYPE_U_LONG) return true;
     if (type->type_kind == TYPE_LONG_LONG) return true;
     if (type->type_kind == TYPE_U_LONG_LONG) return true;
+    if (type->type_kind == TYPE_ENUM) return true;
+    return false;
+}
+
+static bool is_floating_type(IR_Type* type) {
+    if (type->type_kind == TYPE_FLOAT) return true;
+    if (type->type_kind == TYPE_DOUBLE) return true;
+    if (type->type_kind == TYPE_LONG_DOUBLE) return true;
+    if (type->type_kind == TYPE_FLOAT_COMPLEX) return true;
+    if (type->type_kind == TYPE_DOUBLE_COMPLEX) return true;
+    if (type->type_kind == TYPE_LONG_DOUBLE_COMPLEX) return true;
+    if (type->type_kind == TYPE_FLOAT_IMAGINARY) return true;
+    if (type->type_kind == TYPE_DOUBLE_IMAGINARY) return true;
+    if (type->type_kind == TYPE_LONG_DOUBLE_IMAGINARY) return true;
+    return false;
+}
+
+static bool is_scalar_type(IR_Type* type) {
+    if (is_integer_type(type)) return true;
+    if (is_floating_type(type)) return true;
+    if (type->type_kind == TYPE_POINTER) return true;
     return false;
 }
 
@@ -372,7 +395,7 @@ static IR_Expression* analyze_expression(Semantic* ctx, list(AST_AssignmentExpre
         return analyze_assignment_expression(ctx, peek_front(exprs, AST_AssignmentExpression*));
 
     list(IR_Expression*) ir_exprs = create_list(IR_Expression*);
-    bool has_expr = false;
+    bool has_error = false;
     IR_Expression* last_expr = NULL;
     foreach (AST_AssignmentExpression*, expr, exprs) {
         IR_Expression* ir_expr = analyze_assignment_expression(ctx, expr);
@@ -380,11 +403,13 @@ static IR_Expression* analyze_expression(Semantic* ctx, list(AST_AssignmentExpre
             last_expr = ir_expr;
             append(ir_exprs, ir_expr);
         } else
-            has_expr = true;
+            has_error = true;
     }
-    if (has_expr)
+    if (has_error || last_expr == NULL)
         return NULL;
 
+    last_expr = value_convert(last_expr);
+    ir_exprs->tail->data = last_expr;
     IR_Expression* result = create_struct(IR_Expression);
     *result = (IR_Expression){.token = last_expr->token, .type = last_expr->type, .expr_type = EXPR_COMMA, .is_lvalue = false, .expr.comma_exprs = ir_exprs};
     return result;
@@ -397,50 +422,57 @@ static IR_Statement* analyze_label_stmt(Semantic* ctx, AST_LabeledStatement* nod
 
     IR_Statement* stmt = create_struct(IR_Statement);
     stmt->token = node->token;
+    IR_Statement** child = NULL;
     switch (node->label_type) {
         case LABEL_IDENTIFIER:
             stmt->stmt_type = IR_STMT_ID_LABEL;
             stmt->stmt.id_label.symbol = declare_name(ctx, node->label.identifier, NULL, SYMBOL_LABEL, NULL);
-            stmt->stmt.id_label.stmt = analyze_statement(ctx, node->stmt);
+            child = &stmt->stmt.id_label.stmt;
             break;
         case LABEL_CASE:
             stmt->stmt_type = IR_STMT_CASE_LABEL;
-            IR_Expression* expr = analyze_conditional_expression(ctx, node->label.case_stmt);
-            if (expr == NULL)
-                return NULL;
-            if (!eval_const_int(expr, &stmt->stmt.case_label.value)) {
-                semantic_error(node->label.case_stmt->token, "Case label expression is not a constant integer");
-                return NULL;
-            }
             if (ctx->switch_stmt == NULL) {
                 semantic_error(node->token, "Case label not within a switch statement");
-                return NULL;
-            } else {
-                foreach (IR_Statement*, s, ctx->switch_stmt->stmt.switch_stmt.cases) {
-                    if (s->stmt.case_label.value == stmt->stmt.case_label.value) {
-                        semantic_error(node->label.case_stmt->token, "Duplicate case label value");
-                        return NULL;
-                    }
-                }
-                append(ctx->switch_stmt->stmt.switch_stmt.cases, stmt);
+                break;
             }
-            stmt->stmt.case_label.stmt = analyze_statement(ctx, node->stmt);
+            IR_Expression* expr = analyze_conditional_expression(ctx, node->label.case_stmt);
+            if (expr == NULL)
+                break;
+            if (ctx->switch_stmt->stmt.switch_stmt.cond_expr != NULL)
+                expr = cast_to(value_convert(expr), ctx->switch_stmt->stmt.switch_stmt.cond_expr->type);
+            if (!eval_const_int(expr, &stmt->stmt.case_label.value)) {
+                semantic_error(node->label.case_stmt->token, "Case label expression is not a constant integer");
+                break;
+            }
+            foreach (IR_Statement*, st, ctx->switch_stmt->stmt.switch_stmt.cases) {
+                if (st->stmt.case_label.value == stmt->stmt.case_label.value) {
+                    semantic_error(node->label.case_stmt->token, "Duplicate case label value");
+                    goto break_foreach_in_analyze_label_stmt;
+                }
+            }
+        break_foreach_in_analyze_label_stmt:
+            append(ctx->switch_stmt->stmt.switch_stmt.cases, stmt);
+            child = &stmt->stmt.case_label.stmt;
             break;
         case LABEL_DEFAULT:
             stmt->stmt_type = IR_STMT_DEFAULT_LABEL;
             if (ctx->switch_stmt == NULL) {
                 semantic_error(node->token, "Default label not within a switch statement");
-                return NULL;
-            } else if (ctx->switch_stmt->stmt.switch_stmt.default_stmt != NULL) {
+                break;
+            }
+            if (ctx->switch_stmt->stmt.switch_stmt.default_stmt != NULL) {
                 semantic_error(node->token, "Multiple default labels in one switch statement");
-                return NULL;
-            } else
-                ctx->switch_stmt->stmt.switch_stmt.default_stmt = stmt;
-            stmt->stmt.default_label = analyze_statement(ctx, node->stmt);
+                break;
+            }
+            ctx->switch_stmt->stmt.switch_stmt.default_stmt = stmt;
+            child = &stmt->stmt.default_label;
             break;
         default: assert(false); return NULL;
     }
-
+    IR_Statement* s = analyze_statement(ctx, node->stmt);
+    if (child == NULL)
+        return s;
+    *child = s;
     return stmt;
 }
 
@@ -500,18 +532,35 @@ static IR_Statement* analyze_selection_stmt(Semantic* ctx, AST_SelectionStatemen
         stmt->stmt_type = IR_STMT_SWITCH;
         stmt->stmt.switch_stmt.cases = create_list(IR_Statement*);
         stmt->stmt.switch_stmt.default_stmt = NULL;
-        stmt->stmt.switch_stmt.cond_expr = analyze_expression(ctx, node->selection.switch_stmt.cond_expr);
-        IR_Statement* temp = ctx->switch_stmt;
+        IR_Expression* cond = analyze_expression(ctx, node->selection.switch_stmt.cond_expr);
+        if (cond != NULL) {
+            cond = value_convert(cond);
+            if (!is_integer_type(cond->type))
+                semantic_error(cond->token, "Switch condition must have integer type");
+            else
+                cond = cast_to(cond, integer_promote(cond->type));
+        }
+        stmt->stmt.switch_stmt.cond_expr = cond;
+        IR_Statement* prev_switch = ctx->switch_stmt;
+        IR_Statement* prev_break = ctx->break_stmt;
         ctx->switch_stmt = stmt;
+        ctx->break_stmt = stmt;
         IR_Statement* body = analyze_statement(ctx, node->selection.switch_stmt.stmt);
-        ctx->switch_stmt = temp;
+        ctx->switch_stmt = prev_switch;
+        ctx->break_stmt = prev_break;
         if (body == NULL) return NULL;
         stmt->stmt.switch_stmt.body = body;
     } else {
         assert(node->selection.if_stmt.cond_expr != NULL);
         assert(node->selection.if_stmt.then_stmt != NULL);
         stmt->stmt_type = IR_STMT_IF;
-        stmt->stmt.if_stmt.cond_expr = analyze_expression(ctx, node->selection.if_stmt.cond_expr);
+        IR_Expression* cond = analyze_expression(ctx, node->selection.if_stmt.cond_expr);
+        if (cond != NULL) {
+            cond = value_convert(cond);
+            if (!is_scalar_type(cond->type))
+                semantic_error(cond->token, "If condition must have scalar type");
+        }
+        stmt->stmt.if_stmt.cond_expr = cond;
         stmt->stmt.if_stmt.then_stmt = analyze_statement(ctx, node->selection.if_stmt.then_stmt);
         stmt->stmt.if_stmt.else_stmt = NULL;
         if (node->selection.if_stmt.else_stmt != NULL)
@@ -533,10 +582,18 @@ static IR_Statement* analyze_iteration_stmt(Semantic* ctx, AST_IterationStatemen
             __attribute__((fallthrough));
         case LOOP_DO_WHILE:
             stmt->stmt.while_stmt.cond_expr = analyze_expression(ctx, node->loop.while_stmt.expr);
-            IR_Statement* temp1 = ctx->loop_stmt;
+            if (stmt->stmt.while_stmt.cond_expr != NULL) {
+                stmt->stmt.while_stmt.cond_expr = value_convert(stmt->stmt.while_stmt.cond_expr);
+                if (!is_scalar_type(stmt->stmt.while_stmt.cond_expr->type))
+                    semantic_error(stmt->stmt.while_stmt.cond_expr->token, "Loop condition must have scalar type");
+            }
+            IR_Statement* prev_loop1 = ctx->loop_stmt;
+            IR_Statement* prev_break1 = ctx->break_stmt;
             ctx->loop_stmt = stmt;
+            ctx->break_stmt = stmt;
             stmt->stmt.while_stmt.body = analyze_statement(ctx, node->loop.while_stmt.stmt);
-            ctx->loop_stmt = temp1;
+            ctx->loop_stmt = prev_loop1;
+            ctx->break_stmt = prev_break1;
             if (stmt->stmt.while_stmt.cond_expr == NULL) return NULL;
             break;
         case LOOP_FOR:
@@ -571,12 +628,20 @@ static IR_Statement* analyze_iteration_stmt(Semantic* ctx, AST_IterationStatemen
             }
             stmt->stmt.for_stmt.cond_expr = analyze_expression(ctx, node->loop.for_stmt.cond_expr);
             if (stmt->stmt.for_stmt.cond_expr == NULL && !list_empty(node->loop.for_stmt.cond_expr)) has_error = true;
+            if (stmt->stmt.for_stmt.cond_expr != NULL) {
+                stmt->stmt.for_stmt.cond_expr = value_convert(stmt->stmt.for_stmt.cond_expr);
+                if (!is_scalar_type(stmt->stmt.for_stmt.cond_expr->type))
+                    semantic_error(stmt->stmt.for_stmt.cond_expr->token, "Loop condition must have scalar type");
+            }
             stmt->stmt.for_stmt.incr_expr = analyze_expression(ctx, node->loop.for_stmt.loop_expr);
             if (stmt->stmt.for_stmt.incr_expr == NULL && !list_empty(node->loop.for_stmt.loop_expr)) has_error = true;
-            IR_Statement* temp2 = ctx->loop_stmt;
+            IR_Statement* prev_loop2 = ctx->loop_stmt;
+            IR_Statement* prev_break2 = ctx->break_stmt;
             ctx->loop_stmt = stmt;
+            ctx->break_stmt = stmt;
             stmt->stmt.for_stmt.body = analyze_statement(ctx, node->loop.for_stmt.stmt);
-            ctx->loop_stmt = temp2;
+            ctx->loop_stmt = prev_loop2;
+            ctx->break_stmt = prev_break2;
             ctx->scope = ctx->scope->parent;
             if (has_error) return NULL;
             break;
@@ -599,7 +664,7 @@ static IR_Statement* analyze_jump_stmt(Semantic* ctx, AST_JumpStatement* node) {
             break;
         case JUMP_CONTINUE:
             stmt->stmt_type = IR_STMT_CONTINUE;
-            stmt->stmt.continue_ = NULL;
+            stmt->stmt.continue_ = ctx->loop_stmt;
             if (ctx->loop_stmt == NULL) {
                 semantic_error(node->token, "Continue statement not within a loop");
                 return NULL;
@@ -607,8 +672,8 @@ static IR_Statement* analyze_jump_stmt(Semantic* ctx, AST_JumpStatement* node) {
             break;
         case JUMP_BREAK:
             stmt->stmt_type = IR_STMT_BREAK;
-            stmt->stmt.break_ = NULL;
-            if (ctx->loop_stmt == NULL && ctx->switch_stmt == NULL) {
+            stmt->stmt.break_ = ctx->break_stmt;
+            if (ctx->break_stmt == NULL) {
                 semantic_error(node->token, "Break statement not within a loop or switch");
                 return NULL;
             }
@@ -622,18 +687,23 @@ static IR_Statement* analyze_jump_stmt(Semantic* ctx, AST_JumpStatement* node) {
                 if (stmt->stmt.return_expr == NULL)
                     return NULL;
             }
-            if (stmt->stmt.return_expr != NULL && ctx->func->proto->return_type->type_kind != TYPE_VOID) {
-                if (compatible_type(ctx->func->proto->return_type, stmt->stmt.return_expr->type, false) == NULL) {
-                    semantic_error(node->token, "Return statement does not match function return type");
+            IR_Type* return_type = ctx->func->proto->return_type;
+            IR_Expression* expr = stmt->stmt.return_expr;
+            if (expr == NULL) {
+                if (return_type->type_kind != TYPE_VOID)
+                    semantic_warn(node->token, "Return statement has no expression in a non-void function");
+            } else if (expr->type->type_kind == TYPE_VOID) {
+                if (return_type->type_kind != TYPE_VOID) {
+                    semantic_error(expr->token, "Void value returned in a non-void function");
                     return NULL;
                 }
-                stmt->stmt.return_expr = convert_for_assignment(ctx, stmt->stmt.return_expr, ctx->func->proto->return_type, node->token);
-            } else if (ctx->func->proto->return_type->type_kind != TYPE_VOID && (stmt->stmt.return_expr == NULL || stmt->stmt.return_expr->type->type_kind == TYPE_VOID))
-                semantic_warn(node->token, "Return statement has no expression in a non-void function");
-            else if (ctx->func->proto->return_type->type_kind == TYPE_VOID && stmt->stmt.return_expr != NULL && stmt->stmt.return_expr->type->type_kind != TYPE_VOID)
+            } else if (return_type->type_kind == TYPE_VOID)
                 semantic_warn(node->token, "Return statement has an expression in a void function");
-            else
-                assert((stmt->stmt.return_expr == NULL || stmt->stmt.return_expr->type->type_kind == TYPE_VOID) && ctx->func->proto->return_type->type_kind == TYPE_VOID);
+            else {
+                stmt->stmt.return_expr = convert_for_assignment(ctx, expr, return_type, node->token);
+                if (stmt->stmt.return_expr == NULL)
+                    return NULL;
+            }
             break;
         default: assert(false); return NULL;
     }
@@ -662,13 +732,15 @@ static IR_Statement* analyze_statement(Semantic* ctx, AST_Statement* node) {
 }
 
 static void analyze_static_assert_decl(Semantic* ctx, AST_StaticAssertDecl* node);
-static DeclSpecInfo* analyze_decl_specs(Semantic* ctx, list(AST_DeclSpec*) decl_specs);
+static DeclSpecInfo* analyze_decl_specs(Semantic* ctx, list(AST_DeclSpec*) decl_specs, bool no_declarator);
 static Token* analyze_declarator(Semantic* ctx, AST_Declarator* node, IR_Type* base, IR_Type** out_type);
-static IR_StructUnion* analyze_struct_union(Semantic* ctx, list(AST_StructDecl*) struct_decls, bool is_struct, Token* name) {
+static void analyze_struct_union(Semantic* ctx, IR_StructUnion* struct_union, list(AST_StructDecl*) struct_decls, bool is_struct) {
+    assert(struct_union != NULL);
+    assert(struct_union->members == NULL);
     assert(struct_decls != NULL);
 
-    IR_StructUnion* struct_union = create_struct(IR_StructUnion);
-    *struct_union = (IR_StructUnion){.token = name, .name = name != NULL ? name->value : NULL, .size = 0, .align = 0, .members = create_list(IR_StructUnionDecl*)};
+    list(IR_StructUnionDecl*) members = create_list(IR_StructUnionDecl*);
+    IR_StructUnionDecl* flexible = NULL;  // first flexible array member
     foreach (AST_StructDecl*, decl, struct_decls) {
         if (struct_union->token == NULL)
             struct_union->token = decl->token;
@@ -676,7 +748,7 @@ static IR_StructUnion* analyze_struct_union(Semantic* ctx, list(AST_StructDecl*)
             analyze_static_assert_decl(ctx, decl->decl.static_assert_decl);
             continue;
         }
-        DeclSpecInfo* info = analyze_decl_specs(ctx, decl->decl.general_struct_decl.spec_qual_list);
+        DeclSpecInfo* info = analyze_decl_specs(ctx, decl->decl.general_struct_decl.spec_qual_list, false);
         if (info == NULL) continue;
         assert(info->storage == NULL);
         assert(info->align == 0);
@@ -696,14 +768,14 @@ static IR_StructUnion* analyze_struct_union(Semantic* ctx, list(AST_StructDecl*)
                     semantic_warn(decl->token, "Declaration does not declare anything");
                 continue;
             }
-            IR_StructUnionDecl* dup = find_duplicate_member(struct_union->members, info->type->type.struct_union_type->members);
+            IR_StructUnionDecl* dup = find_duplicate_member(members, info->type->type.struct_union_type->members);
             if (dup != NULL) {
                 semantic_error(dup->token, "Duplicate struct/union member name");
                 continue;
             }
             IR_StructUnionDecl* member = create_struct(IR_StructUnionDecl);
             *member = (IR_StructUnionDecl){.token = decl->token, .type = info->type, .name = NULL, .offset = 0, .bitfield_size = -1, .bit_offset = 0};
-            append(struct_union->members, member);
+            append(members, member);
             continue;
         }
 
@@ -714,12 +786,25 @@ static IR_StructUnion* analyze_struct_union(Semantic* ctx, list(AST_StructDecl*)
                 t = analyze_declarator(ctx, struct_decl->declarator, info->type, &out_type);
                 if (out_type == NULL) continue;
                 assert(t != NULL);
-                if (find_member(struct_union->members, t->value) != NULL) {
+                if (find_member(members, t->value) != NULL) {
                     semantic_error(t, "Duplicate struct/union member name");
                     continue;
                 }
             } else
                 out_type = info->type;
+
+            bool is_flexible = out_type->type_kind == TYPE_ARRAY && out_type->type.array.length == 0 && struct_decl->constant_expr == NULL;
+            if (out_type->type_kind == TYPE_FUNCTION) {
+                semantic_error(struct_decl->token, "Struct/union member cannot have function type");
+                continue;
+            }
+            if (is_flexible) {
+                if (!is_struct)
+                    semantic_warn(struct_decl->token, "Flexible array member in union");
+            } else if (!is_complete_type(out_type)) {
+                semantic_error(struct_decl->token, "Struct/union member has incomplete type");
+                continue;
+            }
 
             intmax_t bitfield_size = -1;
             if (struct_decl->constant_expr != NULL) {
@@ -733,6 +818,8 @@ static IR_StructUnion* analyze_struct_union(Semantic* ctx, list(AST_StructDecl*)
                     semantic_error(struct_decl->constant_expr->token, "Bitfield size must be non-negative");
                 else if (v > (intmax_t)type_size(out_type) * 8)
                     semantic_error(struct_decl->constant_expr->token, "Bitfield size exceeds the size of the member type");
+                else if (v == 0 && t != NULL)
+                    semantic_error(struct_decl->constant_expr->token, "Zero-width bitfield cannot have a name");
                 else if (v == 0 && out_type->type_kind != TYPE_INT && out_type->type_kind != TYPE_U_INT)
                     semantic_error(struct_decl->constant_expr->token, "Zero-width bitfield is only allowed for int or unsigned int");
                 else if (v > 0 && !is_integer_type(out_type))
@@ -742,14 +829,23 @@ static IR_StructUnion* analyze_struct_union(Semantic* ctx, list(AST_StructDecl*)
 
             IR_StructUnionDecl* member = create_struct(IR_StructUnionDecl);
             *member = (IR_StructUnionDecl){.token = struct_decl->token, .type = out_type, .name = t != NULL ? t->value : NULL, .offset = 0, .bitfield_size = bitfield_size, .bit_offset = 0};
-            append(struct_union->members, member);
+            append(members, member);
+            if (is_flexible && flexible == NULL)
+                flexible = member;
         }
+    }
+
+    if (flexible != NULL && is_struct) {
+        if (peek_back(members, IR_StructUnionDecl*) != flexible)
+            semantic_error(flexible->token, "Flexible array member must be the last member");
+        else if (peek_front(members, IR_StructUnionDecl*) == flexible)
+            semantic_warn(flexible->token, "Flexible array member in a struct with no other members");
     }
 
     uintmax_t bit_pos = 0;
     uintmax_t max_size = 0;
     uintmax_t max_align = 0;
-    foreach (IR_StructUnionDecl*, member, struct_union->members) {
+    foreach (IR_StructUnionDecl*, member, members) {
         uintmax_t size = get_type_size(member->type);
         uintmax_t align = get_type_align(member->type);
         uintmax_t unit = size * 8;
@@ -786,16 +882,16 @@ static IR_StructUnion* analyze_struct_union(Semantic* ctx, list(AST_StructDecl*)
         max_size = align_up(bit_pos, 8) / 8;
     struct_union->size = align_up(max_size, max_align);
     struct_union->align = max_align;
-
-    return struct_union;
+    struct_union->members = members;
 }
 
-static IR_Enum* analyze_enum(Semantic* ctx, list(AST_Enumerator*) enumerators, Token* name) {
+static void analyze_enum(Semantic* ctx, IR_Enum* enum_type, list(AST_Enumerator*) enumerators) {
+    assert(enum_type != NULL);
+    assert(enum_type->items == NULL);
     assert(enumerators != NULL);
-    // TODO: handle the relaxation of enum type
 
-    IR_Enum* enum_type = create_struct(IR_Enum);
-    *enum_type = (IR_Enum){.token = name, .name = name != NULL ? name->value : NULL, .items = create_list(IR_EnumItem*)};
+    // TODO: handle the relaxation of enum type
+    list(IR_EnumItem*) items = create_list(IR_EnumItem*);
     IR_Type* int_type = create_struct(IR_Type);
     *int_type = (IR_Type){.token = NULL, .type_kind = TYPE_INT, .size = INT_SIZE, .align = INT_ALIGN};
 
@@ -817,25 +913,26 @@ static IR_Enum* analyze_enum(Semantic* ctx, list(AST_Enumerator*) enumerators, T
                 semantic_error(enumerator->token, "Enumerator value is out of range for int");
             else v = value;
         }
-        IR_Symbol* symbol = declare_name(ctx, enumerator->identifier, int_type, SYMBOL_ENUM_CONST, NULL);
-        if (symbol == NULL)
-            continue;
-        symbol->enum_value = v;
-        if (v < TARGET_INT_MIN || v > (intmax_t)TARGET_INT_MAX) {
+        if (v > (intmax_t)TARGET_INT_MAX) {
             if (!reported_overflow)
                 semantic_error(enumerator->token, "Enumerator value is out of range for int");
             reported_overflow = true;
-            v = v < 0 ? TARGET_INT_MIN : (intmax_t)TARGET_INT_MAX;
-        } else v++;
+            v = (intmax_t)TARGET_INT_MAX;
+        }
+        intmax_t current = v++;
+        IR_Symbol* symbol = declare_name(ctx, enumerator->identifier, int_type, SYMBOL_ENUM_CONST, NULL);
+        if (symbol == NULL)
+            continue;
+        symbol->enum_value = current;
         IR_EnumItem* item = create_struct(IR_EnumItem);
-        *item = (IR_EnumItem){.token = symbol->token, .name = symbol->name, .value = symbol->enum_value};
-        append(enum_type->items, item);
+        *item = (IR_EnumItem){.token = symbol->token, .name = symbol->name, .value = current};
+        append(items, item);
     }
-    return enum_type;
+    enum_type->items = items;
 }
 
 static IR_Type* analyze_type_name(Semantic* ctx, AST_TypeName* node) {
-    DeclSpecInfo* info = analyze_decl_specs(ctx, node->spec_qual_list);
+    DeclSpecInfo* info = analyze_decl_specs(ctx, node->spec_qual_list, false);
     if (info == NULL) return NULL;
     assert(info->storage == NULL);
     assert(info->align == 0);
@@ -850,7 +947,7 @@ static IR_Type* analyze_type_name(Semantic* ctx, AST_TypeName* node) {
     return out_type;
 }
 
-static DeclSpecInfo* analyze_decl_specs(Semantic* ctx, list(AST_DeclSpec*) decl_specs) {
+static DeclSpecInfo* analyze_decl_specs(Semantic* ctx, list(AST_DeclSpec*) decl_specs, bool no_declarator) {
     DeclSpecInfo* decl_spec_info = create_struct(DeclSpecInfo);
     decl_spec_info->type = NULL;
     decl_spec_info->storage = NULL;
@@ -940,36 +1037,73 @@ static DeclSpecInfo* analyze_decl_specs(Semantic* ctx, list(AST_DeclSpec*) decl_
                 other->token = type->token;
                 other->is_atomic = true;
                 // TODO: in Atomic, size and align depend on the target
-            } else if (type->spec_type == TYPE_SPEC_STRUCT_UNION) {
-                IR_StructUnion* struct_union = analyze_struct_union(ctx, type->spec.struct_union_spec.members, type->spec.struct_union_spec.is_struct, type->spec.struct_union_spec.identifier);
-                if (struct_union == NULL) {
+            } else if (type->spec_type == TYPE_SPEC_STRUCT_UNION || type->spec_type == TYPE_SPEC_ENUM) {
+                bool is_enum = type->spec_type == TYPE_SPEC_ENUM;
+                Token* tag = NULL;
+                bool has_body = false;
+                IR_TypeKind kind = TYPE_ENUM;
+                if (is_enum) {
+                    tag = type->spec.enum_spec.identifier;
+                    has_body = type->spec.enum_spec.enumerators != NULL;
+                } else {
+                    tag = type->spec.struct_union_spec.identifier;
+                    has_body = type->spec.struct_union_spec.members != NULL;
+                    kind = TYPE_UNION;
+                    if (type->spec.struct_union_spec.is_struct)
+                        kind = TYPE_STRUCT;
+                }
+
+                IR_Type* tag_type = NULL;
+                if (tag != NULL) {
+                    IR_Symbol* symbol = find_symbol(ctx->scope, tag->value, false, has_body || (no_declarator && !is_enum && decl_specs->head == decl_specs->tail));
+                    if (symbol != NULL)
+                        tag_type = symbol->type;
+                }
+                if (tag_type != NULL && tag_type->type_kind != kind) {
+                    semantic_error(tag, "Tag was previously declared as a different kind of struct/union/enum");
                     has_error = true;
                     continue;
                 }
+                if (tag_type == NULL) {
+                    if (is_enum && !has_body)
+                        semantic_warn(tag, "Forward reference to enum type");
+                    tag_type = create_struct(IR_Type);
+                    *tag_type = (IR_Type){.token = type->token, .type_kind = kind};
+                    if (is_enum) {
+                        tag_type->type.enum_type = create_struct(IR_Enum);
+                        *tag_type->type.enum_type = (IR_Enum){.token = tag, .name = NULL, .items = NULL};
+                    } else {
+                        tag_type->type.struct_union_type = create_struct(IR_StructUnion);
+                        *tag_type->type.struct_union_type = (IR_StructUnion){.token = tag, .name = NULL, .members = NULL, .size = 0, .align = 0, .is_defining = false};
+                    }
+                    if (tag != NULL) {
+                        if (is_enum)
+                            tag_type->type.enum_type->name = tag->value;
+                        else
+                            tag_type->type.struct_union_type->name = tag->value;
+                        append(ctx->scope->tags, create_symbol(tag, tag->value, tag_type, SYMBOL_TAG));
+                    }
+                }
+                if (has_body) {
+                    if (is_complete_type(tag_type) || (!is_enum && tag_type->type.struct_union_type->is_defining))
+                        semantic_error(tag, "Redefinition of struct/union/enum tag");
+                    else if (is_enum)
+                        analyze_enum(ctx, tag_type->type.enum_type, type->spec.enum_spec.enumerators);
+                    else {
+                        tag_type->type.struct_union_type->is_defining = true;
+                        analyze_struct_union(ctx, tag_type->type.struct_union_type, type->spec.struct_union_spec.members, kind == TYPE_STRUCT);
+                        tag_type->type.struct_union_type->is_defining = false;
+                    }
+                }
                 if (other != NULL) {
-                    semantic_error(type->token, "Cannot combine struct/union specifier with other type specifiers");
+                    semantic_error(type->token, "Cannot combine struct/union/enum specifier with other type specifiers");
                     continue;
                 }
                 other = create_struct(IR_Type);
-                other->type.struct_union_type = struct_union;
+                memcpy(other, tag_type, sizeof(IR_Type));
                 other->token = type->token;
-                other->type_kind = type->spec.struct_union_spec.is_struct ? TYPE_STRUCT : TYPE_UNION;
-            } else if (type->spec_type == TYPE_SPEC_ENUM) {
-                IR_Enum* enum_type = analyze_enum(ctx, type->spec.enum_spec.enumerators, type->spec.enum_spec.identifier);
-                if (enum_type == NULL) {
-                    has_error = true;
-                    continue;
-                }
-                if (other != NULL) {
-                    semantic_error(type->token, "Cannot combine enum specifier with other type specifiers");
-                    continue;
-                }
-                other = create_struct(IR_Type);
-                other->type.enum_type = enum_type;
-                other->token = type->token;
-                other->type_kind = TYPE_ENUM;
             } else if (type->spec_type == TYPE_SPEC_TYPEDEF_NAME) {
-                IR_Symbol* symbol = find_symbol(ctx->scope, type->spec.typedef_name->value, true);
+                IR_Symbol* symbol = find_symbol(ctx->scope, type->spec.typedef_name->value, true, false);
                 if (symbol == NULL || symbol->kind != SYMBOL_TYPEDEF) {
                     semantic_error(type->spec.typedef_name, "Unknown typedef name");
                     has_error = true;
@@ -1065,28 +1199,26 @@ static DeclSpecInfo* analyze_decl_specs(Semantic* ctx, list(AST_DeclSpec*) decl_
         semantic_error(other->token, "Cannot combine type specifiers with struct/union/enum/typedef");
         return NULL;
     }
-    if (other->type_kind == TYPE_ARRAY && (is_const || is_volatile || is_restrict || is_atomic)) {
-        IR_Type* t = other;
-        while (true) {
-            if (t->type_kind != TYPE_ARRAY) break;
+    IR_Type* qualified = other;
+    if (other->type_kind == TYPE_ARRAY && (is_const || is_volatile || is_restrict)) {
+        while (qualified->type_kind == TYPE_ARRAY) {
             IR_Type* element_type = create_struct(IR_Type);
-            memcpy(element_type, t->type.array.element_type, sizeof(IR_Type));
-            t->type.array.element_type = element_type;
-            t = element_type;
+            memcpy(element_type, qualified->type.array.element_type, sizeof(IR_Type));
+            qualified->type.array.element_type = element_type;
+            qualified = element_type;
         }
-    } else {
-        other->is_const |= is_const;
-        other->is_volatile |= is_volatile;
     }
+    qualified->is_const |= is_const;
+    qualified->is_volatile |= is_volatile;
     other->size = get_type_size(other);
     other->align = get_type_align(other);
     decl_spec_info->type = other;
     if (decl_spec_info->is_thread_local && decl_spec_info->storage != NULL && decl_spec_info->storage != KEYWORD_EXTERN && decl_spec_info->storage != KEYWORD_STATIC)
         semantic_error(other->token, "Thread-local storage class is only allowed with 'extern' or 'static'");
-    if (is_restrict && other->type_kind != TYPE_POINTER)
-        semantic_error(other->token, "'restrict' qualifier is not allowed for function type");
+    if (is_restrict && (qualified->type_kind != TYPE_POINTER || qualified->type.pointer_type->type_kind == TYPE_FUNCTION))
+        semantic_error(other->token, "'restrict' requires a pointer to an object type");
     else
-        other->is_restrict |= is_restrict;
+        qualified->is_restrict |= is_restrict;
     if (is_atomic && (other->type_kind == TYPE_FUNCTION || other->type_kind == TYPE_ARRAY))
         semantic_error(other->token, "'atomic' qualifier is not allowed for function or array types");
     else
@@ -1224,7 +1356,7 @@ static IR_Type* analyze_func_suffix(Semantic* ctx, AST_DirectDeclarator* node, I
         assert(param->token != NULL);
         assert(param->decl_specs != NULL);
         assert(param->decl != NULL || param->is_abs);
-        DeclSpecInfo* info = analyze_decl_specs(ctx, param->decl_specs);
+        DeclSpecInfo* info = analyze_decl_specs(ctx, param->decl_specs, false);
         if (info == NULL) {
             has_error = true;
             continue;
@@ -1240,8 +1372,13 @@ static IR_Type* analyze_func_suffix(Semantic* ctx, AST_DirectDeclarator* node, I
         }
         assert(param->is_abs == (id == NULL));
 
-        if (info->storage != NULL && info->storage != KEYWORD_REGISTER) {
+        if ((info->storage != NULL && info->storage != KEYWORD_REGISTER) || info->is_thread_local) {
             semantic_error(param->token, "Invalid storage class for parameter");
+            has_error = true;
+            continue;
+        }
+        if (info->align != 0) {
+            semantic_error(info->align_keyword, "Alignment specifier is not allowed for parameter");
             has_error = true;
             continue;
         }
@@ -1503,10 +1640,11 @@ static void analyze_initializer_items(Semantic* ctx, IR_Type* type, InitCursor* 
                 bool is_direct = (placement_type->type_kind != TYPE_ARRAY && placement_type->type_kind != TYPE_STRUCT && placement_type->type_kind != TYPE_UNION) ||
                                  (placement_type->type_kind == TYPE_ARRAY && is_char_type(placement_type->type.array.element_type) && cursor->expr->expr_type == EXPR_STRING) ||
                                  (placement_type->type_kind != TYPE_ARRAY && cursor->expr->type->type_kind == placement_type->type_kind && cursor->expr->type->type.struct_union_type == placement_type->type.struct_union_type);
-                if (is_direct)
-                    init = analyze_initializer_scalar(ctx, item->token, cursor->expr, placement_type);
-                else
+                if (!is_direct) {
+                    is_recursive = true;
                     analyze_initializer_items(ctx, placement_type, cursor, false, child);
+                } else
+                    init = analyze_initializer_scalar(ctx, item->token, cursor->expr, placement_type);
                 if (init != NULL) {
                     child->expr = init;
                     child->token = init->token;
@@ -1652,6 +1790,29 @@ static IR_Decl* analyze_init_decl(Semantic* ctx, AST_InitDecl* node, DeclSpecInf
     if (info->storage == KEYWORD_TYPEDEF) kind = SYMBOL_TYPEDEF;
     else if (type->type_kind == TYPE_FUNCTION) kind = SYMBOL_FUNC;
 
+    // TODO: `typedef int F(void); F f, g;` makes f and g share the proto of the typedef, so g overwrites the name; copy the proto in this case
+    if (kind == SYMBOL_FUNC)
+        type->type.func_type->name = id->value;
+
+    if (kind != SYMBOL_FUNC && (info->is_inline || info->is_noreturn))
+        semantic_warn(id, "Function specifier on a non-function declaration");
+    if (info->align != 0) {
+        if (kind == SYMBOL_TYPEDEF)
+            semantic_error(info->align_keyword, "Alignment specifier is not allowed for typedef");
+        else if (kind == SYMBOL_FUNC)
+            semantic_error(info->align_keyword, "Alignment specifier is not allowed for function");
+        else if (info->storage == KEYWORD_REGISTER)
+            semantic_error(info->align_keyword, "Alignment specifier is not allowed for register object");
+        else if (info->align < type->align)
+            semantic_error(info->align_keyword, "Alignment specifier cannot reduce the alignment of the type");
+    }
+    if (info->is_thread_local) {
+        if (kind == SYMBOL_FUNC)
+            semantic_error(id, "Thread-local storage class is not allowed for function");
+        else if (ctx->scope->kind != SCOPE_FILE && info->storage == NULL)
+            semantic_error(id, "Block-scope thread-local variable must be 'static' or 'extern'");
+    }
+
     IR_Symbol* symbol = declare_name(ctx, id, type, kind, info->storage);
     if (symbol == NULL) return NULL;
 
@@ -1659,6 +1820,15 @@ static IR_Decl* analyze_init_decl(Semantic* ctx, AST_InitDecl* node, DeclSpecInf
         if (node->initializer != NULL)
             semantic_error(node->token, "typedef is initialized");
         return NULL;
+    }
+
+    if (kind == SYMBOL_FUNC) {
+        symbol->is_inline |= info->is_inline;
+        symbol->is_noreturn |= info->is_noreturn;
+    } else {
+        symbol->is_thread_local |= info->is_thread_local;
+        if (info->align > symbol->align)
+            symbol->align = info->align;
     }
 
     if (kind == SYMBOL_VAR && !is_complete_type(symbol->type)) {
@@ -1704,7 +1874,7 @@ static list(IR_Decl*) analyze_var_decl(Semantic* ctx, AST_VarDecl* node) {
         analyze_static_assert_decl(ctx, node->decl.static_assert_decl);
         return result;
     }
-    DeclSpecInfo* info = analyze_decl_specs(ctx, node->decl.general_decl.decl_specs);
+    DeclSpecInfo* info = analyze_decl_specs(ctx, node->decl.general_decl.decl_specs, list_empty(node->decl.general_decl.init_decls));
     if (info == NULL) return result;
 
     foreach (AST_InitDecl*, init_decl, node->decl.general_decl.init_decls) {
@@ -1722,12 +1892,16 @@ static IR_FuncDef* analyze_func_decl(Semantic* ctx, AST_FuncDecl* node) {
     assert(node->declarator != NULL);
     assert(node->body != NULL);
 
-    DeclSpecInfo* info = analyze_decl_specs(ctx, node->decl_specs);
+    DeclSpecInfo* info = analyze_decl_specs(ctx, node->decl_specs, false);
     if (info == NULL) return NULL;
     if (info->storage == KEYWORD_TYPEDEF || info->storage == KEYWORD_REGISTER || info->storage == KEYWORD_AUTO) {
         semantic_error(node->token, "Invalid storage class for function");
         return NULL;
     }
+    if (info->is_thread_local)
+        semantic_error(node->token, "Thread-local storage class is not allowed for function");
+    if (info->align != 0)
+        semantic_error(info->align_keyword, "Alignment specifier is not allowed for function");
     IR_Type* type = NULL;
     Token* id = analyze_declarator(ctx, node->declarator, info->type, &type);
     assert(id != NULL);
@@ -1759,6 +1933,8 @@ static IR_FuncDef* analyze_func_decl(Semantic* ctx, AST_FuncDecl* node) {
         return NULL;
     }
     symbol->is_defined = true;
+    symbol->is_inline |= info->is_inline;
+    symbol->is_noreturn |= info->is_noreturn;
     IR_FuncDef* func = create_struct(IR_FuncDef);
     *func = (IR_FuncDef){.token = node->token, .proto = proto, .locals = create_list(IR_Symbol*), .labels = create_list(IR_Symbol*)};
 

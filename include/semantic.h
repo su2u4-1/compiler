@@ -48,6 +48,10 @@ struct IR_Symbol {
     bool is_register;  // not allow address-of `&`
     bool is_defined;
     bool is_tentative;  // top-level var and not initialized
+    bool is_inline;
+    bool is_noreturn;
+    bool is_thread_local;
+    uintmax_t align;  // from _Alignas, 0 if not specified
     intmax_t enum_value;
 };
 
@@ -170,8 +174,8 @@ struct IR_Statement {
             IR_Statement* body;
         } for_stmt;
         IR_Symbol* goto_label;
-        void* continue_;
-        void* break_;
+        IR_Statement* continue_;  // for continue in loop
+        IR_Statement* break_;     // for break in loop or switch
         IR_Expression* return_expr;
         IR_Decl* decl;
     } stmt;
@@ -212,9 +216,10 @@ struct IR_StructUnionDecl {
 struct IR_StructUnion {
     Token* token;
     string name;
-    list(IR_StructUnionDecl*) members;
+    list(IR_StructUnionDecl*) members;  // if NULL, incomplete
     uintmax_t size;
     uintmax_t align;
+    bool is_defining;  // for check nested redefinition
 };
 
 struct IR_EnumItem {
@@ -244,6 +249,37 @@ struct IR_Initializer {
     int bit_offset;
 };
 
+typedef enum {
+    TYPE_VOID,
+    TYPE_BOOL,
+    TYPE_CHAR,
+    TYPE_U_CHAR,
+    TYPE_S_CHAR,
+    TYPE_SHORT,
+    TYPE_U_SHORT,
+    TYPE_INT,
+    TYPE_U_INT,
+    TYPE_LONG,
+    TYPE_U_LONG,
+    TYPE_LONG_LONG,
+    TYPE_U_LONG_LONG,
+    TYPE_FLOAT,
+    TYPE_DOUBLE,
+    TYPE_LONG_DOUBLE,
+    TYPE_FLOAT_COMPLEX,
+    TYPE_DOUBLE_COMPLEX,
+    TYPE_LONG_DOUBLE_COMPLEX,
+    TYPE_FLOAT_IMAGINARY,
+    TYPE_DOUBLE_IMAGINARY,
+    TYPE_LONG_DOUBLE_IMAGINARY,
+    TYPE_POINTER,
+    TYPE_ARRAY,
+    TYPE_FUNCTION,
+    TYPE_STRUCT,
+    TYPE_UNION,
+    TYPE_ENUM,
+} IR_TypeKind;
+
 struct IR_Type {
     Token* token;
     union {
@@ -257,36 +293,7 @@ struct IR_Type {
         IR_StructUnion* struct_union_type;
         IR_Enum* enum_type;
     } type;
-    enum {
-        TYPE_VOID,
-        TYPE_BOOL,
-        TYPE_CHAR,
-        TYPE_U_CHAR,
-        TYPE_S_CHAR,
-        TYPE_SHORT,
-        TYPE_U_SHORT,
-        TYPE_INT,
-        TYPE_U_INT,
-        TYPE_LONG,
-        TYPE_U_LONG,
-        TYPE_LONG_LONG,
-        TYPE_U_LONG_LONG,
-        TYPE_FLOAT,
-        TYPE_DOUBLE,
-        TYPE_LONG_DOUBLE,
-        TYPE_FLOAT_COMPLEX,
-        TYPE_DOUBLE_COMPLEX,
-        TYPE_LONG_DOUBLE_COMPLEX,
-        TYPE_FLOAT_IMAGINARY,
-        TYPE_DOUBLE_IMAGINARY,
-        TYPE_LONG_DOUBLE_IMAGINARY,
-        TYPE_POINTER,
-        TYPE_ARRAY,
-        TYPE_FUNCTION,
-        TYPE_STRUCT,
-        TYPE_UNION,
-        TYPE_ENUM,
-    } type_kind;
+    IR_TypeKind type_kind;
     uintmax_t size;
     uintmax_t align;
     bool is_const;
@@ -347,6 +354,7 @@ typedef struct Semantic {
     IR_Scope* scope;
     IR_Statement* switch_stmt;
     IR_Statement* loop_stmt;
+    IR_Statement* break_stmt;  // for break in loop or switch
     int error_count;
 } Semantic;
 
