@@ -46,7 +46,7 @@ struct AST_AssignmentExpression {
     union {
         AST_ConditionalExpression* cond_expr;
         struct {
-            AST_UnaryExpression* left;  // not allow cast expression
+            AST_UnaryExpression* left;
             AST_AssignmentExpression* right;
             string op;  // = | *= | /= | %= | += | -= | <<= | >>= | &= | ^= | |=
         } binary;

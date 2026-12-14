@@ -9,6 +9,8 @@
 #define is_char_type(type_) ((type_)->type_kind == TYPE_CHAR || (type_)->type_kind == TYPE_S_CHAR || (type_)->type_kind == TYPE_U_CHAR)
 #define type_size(type_) (((type_)->type_kind == TYPE_STRUCT || (type_)->type_kind == TYPE_UNION) ? (type_)->type.struct_union_type->size : (type_)->size)
 #define align_up(v, a) (((v) + (a) - 1) / (a) * (a))
+#define is_arithmetic_type(type) (is_integer_type(type) || is_floating_type(type))
+#define is_scalar_type(type) (is_arithmetic_type(type) || (type)->type_kind == TYPE_POINTER)
 
 typedef struct {
     IR_Type* type;
@@ -163,11 +165,97 @@ static bool is_floating_type(IR_Type* type) {
     return false;
 }
 
-static bool is_scalar_type(IR_Type* type) {
-    if (is_integer_type(type)) return true;
-    if (is_floating_type(type)) return true;
-    if (type->type_kind == TYPE_POINTER) return true;
+static IR_Type* create_basic_type(Token* token, IR_TypeKind kind, uintmax_t size, uintmax_t align) {
+    IR_Type* type = create_struct(IR_Type);
+    *type = (IR_Type){.token = token, .type_kind = kind, .size = size, .align = align};
+    return type;
+}
+
+static IR_Type* create_size_type(Token* token, bool is_signed) {
+    if (is_signed) {
+        if (PTRDIFF_SIZE == LONG_SIZE)
+            return create_basic_type(token, TYPE_LONG, LONG_SIZE, LONG_ALIGN);
+        assert(PTRDIFF_SIZE == LONG_LONG_SIZE);
+        return create_basic_type(token, TYPE_LONG_LONG, LONG_LONG_SIZE, LONG_LONG_ALIGN);
+    }
+    if (SIZE_T_SIZE == UNSIGNED_LONG_SIZE)
+        return create_basic_type(token, TYPE_U_LONG, UNSIGNED_LONG_SIZE, UNSIGNED_LONG_ALIGN);
+    assert(SIZE_T_SIZE == UNSIGNED_LONG_LONG_SIZE);
+    return create_basic_type(token, TYPE_U_LONG_LONG, UNSIGNED_LONG_LONG_SIZE, UNSIGNED_LONG_LONG_ALIGN);
+}
+
+static IR_Type* create_pointer_type(Token* token, IR_Type* base) {
+    IR_Type* type = create_struct(IR_Type);
+    *type = (IR_Type){.token = token, .type.pointer_type = base, .type_kind = TYPE_POINTER, .size = POINTER_SIZE, .align = POINTER_ALIGN};
+    return type;
+}
+
+static IR_Type* remove_qualifier(IR_Type* type) {
+    if (!type->is_const && !type->is_volatile && !type->is_restrict && !type->is_atomic)
+        return type;
+    IR_Type* result = create_struct(IR_Type);
+    *result = *type;
+    result->is_const = false;
+    result->is_volatile = false;
+    result->is_restrict = false;
+    result->is_atomic = false;
+    return result;
+}
+
+static bool is_null_pointer_constant(IR_Expression* expr) {
+    intmax_t value;
+    if (is_integer_type(expr->type))
+        return eval_const_int(expr, &value) && value == 0;
+    if (expr->expr_type == EXPR_CAST && expr->type->type_kind == TYPE_POINTER) {
+        IR_Type* base = expr->type->type.pointer_type;
+        if (base->type_kind == TYPE_VOID && !base->is_const && !base->is_volatile && !base->is_restrict && !base->is_atomic)
+            return is_null_pointer_constant(expr->expr.cast);
+    }
     return false;
+}
+
+static bool has_const_member(IR_Type* type) {
+    while (type->type_kind == TYPE_ARRAY)
+        type = type->type.array.element_type;
+    if (type->type_kind != TYPE_STRUCT && type->type_kind != TYPE_UNION)
+        return false;
+    foreach (IR_StructUnionDecl*, member, type->type.struct_union_type->members) {
+        type = member->type;
+        while (type->type_kind == TYPE_ARRAY)
+            type = type->type.array.element_type;
+        if (type->is_const || has_const_member(type))
+            return true;
+    }
+    return false;
+}
+
+static bool check_pointer_arith(Semantic* ctx, IR_Type* ptr_type, Token* token) {
+    IR_Type* base = ptr_type->type.pointer_type;
+    if (base->type_kind != TYPE_VOID && !is_complete_type(base)) {
+        semantic_error(token, "Arithmetic on pointer to an incomplete type");
+        return false;
+    }
+    return true;
+}
+
+static bool check_modifiable_lvalue(Semantic* ctx, IR_Expression* expr, Token* token) {
+    if (!expr->is_lvalue) {
+        semantic_error(token, "Expression is not assignable");
+        return false;
+    }
+    if (expr->type->type_kind == TYPE_ARRAY) {
+        semantic_error(token, "Array type is not assignable");
+        return false;
+    }
+    if (!is_complete_type(expr->type)) {
+        semantic_error(token, "Incomplete type is not assignable");
+        return false;
+    }
+    if (expr->type->is_const || has_const_member(expr->type)) {
+        semantic_error(token, "Cannot assign to const-qualified object");
+        return false;
+    }
+    return true;
 }
 
 static void update_cursor(InitCursor* cursor) {
@@ -358,6 +446,36 @@ static uintmax_t get_type_align(IR_Type* type) {
     }
 }
 
+static bool get_size_align(Semantic* ctx, IR_Type* type, bool is_sizeof, Token* token, uintmax_t* out) {
+    if (type->type_kind == TYPE_VOID || type->type_kind == TYPE_FUNCTION) {
+        semantic_warn(token, "Invalid application of sizeof or _Alignof to a void or function type");
+        *out = 1;
+        return true;
+    }
+    if (!is_complete_type(type)) {
+        semantic_error(token, "Invalid application of sizeof or _Alignof to an incomplete type");
+        return false;
+    }
+    if (is_sizeof)
+        *out = get_type_size(type);
+    else
+        *out = get_type_align(type);
+    return true;
+}
+
+static void check_const_right(Semantic* ctx, bool is_shift, IR_Type* left_type, IR_Expression* right, Token* token) {
+    intmax_t value;
+    if (!is_integer_type(right->type) || !eval_const_int(right, &value))
+        return;
+    if (is_shift) {
+        if (value < 0)
+            semantic_warn(token, "Shift count is negative");
+        else if ((uintmax_t)value >= get_type_size(left_type) * 8)
+            semantic_warn(token, "Shift count >= width of type");
+    } else if (value == 0)
+        semantic_warn(token, "Division by zero");
+}
+
 static void analyze_generic_association(Semantic* ctx, AST_GenericAssociation* node) {}
 
 static IR_Expression* analyze_primary_expression(Semantic* ctx, AST_PrimaryExpression* node) {
@@ -368,24 +486,415 @@ static IR_Expression* analyze_postfix_expression(Semantic* ctx, AST_PostfixExpre
     return NULL;  // placeholder
 }
 
+static IR_Type* analyze_type_name(Semantic* ctx, AST_TypeName* node);
+static IR_Expression* analyze_cast_expression(Semantic* ctx, AST_CastExpression* node);
 static IR_Expression* analyze_unary_expression(Semantic* ctx, AST_UnaryExpression* node) {
-    return NULL;  // placeholder
+    assert(node != NULL);
+    assert(node->token != NULL);
+
+    if (node->expr_type == UNARY_POSTFIX)
+        return analyze_postfix_expression(ctx, node->expr.postfix);
+
+    IR_Expression* expr = create_struct(IR_Expression);
+    expr->token = node->token;
+    if (node->expr_type == UNARY_FUNCTION_LIKE) {
+        IR_Type* type = analyze_type_name(ctx, node->expr.function_like.type_name);
+        if (type == NULL) return NULL;
+        uintmax_t value;
+        if (!get_size_align(ctx, type, node->expr.function_like.is_sizeof, node->token, &value))
+            return NULL;
+        expr->expr_type = EXPR_CONSTANT_INT;
+        expr->is_lvalue = false;
+        expr->expr.int_value = value;
+        expr->type = create_size_type(node->token, false);
+    } else if (node->expr_type == UNARY_UNARY_OP) {
+        string op = node->expr.unary_op.op;
+        IR_Expression* operand = analyze_cast_expression(ctx, node->expr.unary_op.cast_expr);
+        if (operand == NULL) return NULL;
+        // * | & | + | - | ~ | !
+        assert(op == SYMBOL_MUL || op == SYMBOL_BITWISE_AND || op == SYMBOL_ADD || op == SYMBOL_SUB || op == SYMBOL_BITWISE_NOT || op == SYMBOL_LOGICAL_NOT);
+        expr->expr_type = EXPR_PREFIX;
+        expr->is_lvalue = false;
+        expr->expr.prefix.op = op;
+        if (op == SYMBOL_BITWISE_AND) {
+            if (operand->expr_type == EXPR_MEMBER && operand->expr.member.member->bitfield_size >= 0)
+                semantic_error(node->token, "Cannot take address of bit-field");
+            else if (operand->expr_type == EXPR_VAR && operand->expr.symbol->is_register)
+                semantic_error(node->token, "Cannot take address of register variable");
+            else if (!operand->is_lvalue && operand->type->type_kind != TYPE_FUNCTION)
+                semantic_error(node->token, "Cannot take address of rvalue");
+            else {
+                expr->expr.prefix.expr = operand;
+                expr->type = create_pointer_type(node->token, operand->type);
+                return expr;
+            }
+            return NULL;
+        }
+
+        operand = value_convert(operand);
+        IR_Type* type = operand->type;
+        bool is_valid;
+        if (op == SYMBOL_MUL)
+            is_valid = type->type_kind == TYPE_POINTER;
+        else if (op == SYMBOL_ADD || op == SYMBOL_SUB)
+            is_valid = is_arithmetic_type(type);
+        else if (op == SYMBOL_BITWISE_NOT)
+            is_valid = is_integer_type(type);
+        else
+            is_valid = is_scalar_type(type);
+        if (!is_valid) {
+            semantic_error(node->token, "Invalid operand type for unary operator");
+            return NULL;
+        }
+
+        if (op == SYMBOL_ADD) {
+            operand = cast_to(operand, integer_promote(type));
+            operand->token = node->token;
+            return operand;
+        }
+        if (op == SYMBOL_MUL) {
+            expr->expr.prefix.expr = operand;
+            expr->type = type->type.pointer_type;
+            expr->is_lvalue = expr->type->type_kind != TYPE_FUNCTION;
+            if (expr->type->type_kind == TYPE_VOID)
+                semantic_warn(node->token, "Dereferencing 'void *' pointer");
+        } else if (op == SYMBOL_LOGICAL_NOT) {
+            expr->expr.prefix.expr = operand;
+            expr->type = create_basic_type(node->token, TYPE_INT, INT_SIZE, INT_ALIGN);
+        } else {
+            expr->type = integer_promote(type);
+            expr->expr.prefix.expr = cast_to(operand, expr->type);
+        }
+    } else if (node->expr_type == UNARY_PREFIX) {
+        IR_Expression* operand = analyze_unary_expression(ctx, node->expr.prefix.unary_expr);
+        if (operand == NULL) return NULL;
+        if (node->expr.prefix.op == KEYWORD_SIZEOF) {
+            if (operand->expr_type == EXPR_MEMBER && operand->expr.member.member->bitfield_size >= 0) {
+                semantic_error(node->token, "Invalid application of sizeof to a bit-field");
+                return NULL;
+            }
+            uintmax_t value;
+            if (!get_size_align(ctx, operand->type, true, node->token, &value))
+                return NULL;
+            expr->expr_type = EXPR_CONSTANT_INT;
+            expr->is_lvalue = false;
+            expr->expr.int_value = value;
+            expr->type = create_size_type(node->token, false);
+        } else if (node->expr.prefix.op == SYMBOL_INCREMENT || node->expr.prefix.op == SYMBOL_DECREMENT) {
+            if (!is_scalar_type(operand->type)) {
+                semantic_error(node->token, "Invalid operand type for increment or decrement");
+                return NULL;
+            }
+            if (!check_modifiable_lvalue(ctx, operand, node->token))
+                return NULL;
+            if (operand->type->type_kind == TYPE_POINTER && !check_pointer_arith(ctx, operand->type, node->token))
+                return NULL;
+            expr->expr_type = EXPR_PREFIX;
+            expr->is_lvalue = false;
+            expr->expr.prefix.op = node->expr.prefix.op;
+            expr->expr.prefix.expr = operand;
+            expr->type = remove_qualifier(operand->type);
+        } else {
+            assert(false);
+            return NULL;
+        }
+    } else {
+        assert(false);
+        return NULL;
+    }
+
+    return expr;
 }
 
 static IR_Expression* analyze_cast_expression(Semantic* ctx, AST_CastExpression* node) {
-    return NULL;  // placeholder
+    assert(node != NULL);
+    assert(node->token != NULL);
+
+    if (!node->is_cast)
+        return analyze_unary_expression(ctx, node->expr.unary_expr);
+
+    IR_Type* type = analyze_type_name(ctx, node->expr.cast.type_name);
+    if (type == NULL) return NULL;
+    IR_Expression* expr = analyze_cast_expression(ctx, node->expr.cast.cast_expr);
+    if (expr == NULL) return NULL;
+    expr = value_convert(expr);
+
+    if ((type->type_kind == TYPE_STRUCT || type->type_kind == TYPE_UNION) && compatible_type(remove_qualifier(type), remove_qualifier(expr->type), false) != NULL) {
+        semantic_warn(node->token, "Cast to the same struct or union type");
+        return expr;
+    }
+    if (type->type_kind != TYPE_VOID && (!is_scalar_type(type) || !is_scalar_type(expr->type) || (type->type_kind == TYPE_POINTER && is_floating_type(expr->type)) || (is_floating_type(type) && expr->type->type_kind == TYPE_POINTER))) {
+        semantic_error(node->token, "Invalid type conversion in cast expression");
+        return NULL;
+    }
+
+    expr = cast_to(expr, type);
+    expr->token = node->token;
+    expr->is_lvalue = false;
+    expr->type = type;
+
+    return expr;
 }
 
 static IR_Expression* analyze_binary_expression(Semantic* ctx, AST_BinaryExpression* node) {
-    return NULL;  // placeholder
+    assert(node != NULL);
+    assert(node->token != NULL);
+
+    if (node->is_cast)
+        return analyze_cast_expression(ctx, node->expr.cast);
+
+    IR_Expression* expr = create_struct(IR_Expression);
+    expr->token = node->token;
+    expr->expr_type = EXPR_BINARY;
+    expr->is_lvalue = false;
+    string op = node->expr.binary.op;
+    // || | && | | | ^ | & | == | != | < | > | <= | >= | << | >> | + | - | * | / | %
+    assert(op == SYMBOL_LOGICAL_OR || op == SYMBOL_LOGICAL_AND || op == SYMBOL_BITWISE_OR || op == SYMBOL_XOR || op == SYMBOL_BITWISE_AND || op == SYMBOL_EQ || op == SYMBOL_NE || op == SYMBOL_LT || op == SYMBOL_GT || op == SYMBOL_LE || op == SYMBOL_GE || op == SYMBOL_L_SHIFT || op == SYMBOL_R_SHIFT || op == SYMBOL_ADD || op == SYMBOL_SUB || op == SYMBOL_MUL || op == SYMBOL_DIV || op == SYMBOL_MOD);
+    expr->expr.binary.op = op;
+    IR_Expression* left = analyze_binary_expression(ctx, node->expr.binary.left);
+    IR_Expression* right = analyze_binary_expression(ctx, node->expr.binary.right);
+    if (left == NULL || right == NULL) return NULL;
+    left = value_convert(left);
+    right = value_convert(right);
+
+    bool left_is_ptr = left->type->type_kind == TYPE_POINTER;
+    bool right_is_ptr = right->type->type_kind == TYPE_POINTER;
+    bool use_same_type = false;
+    if (op == SYMBOL_LOGICAL_OR || op == SYMBOL_LOGICAL_AND) {  // && | ||
+        if (!is_scalar_type(left->type) || !is_scalar_type(right->type)) {
+            semantic_error(node->token, "Invalid operands for `&&` or `||` operator");
+            return NULL;
+        }
+        expr->type = create_basic_type(node->token, TYPE_INT, INT_SIZE, INT_ALIGN);
+    } else if (op == SYMBOL_EQ || op == SYMBOL_NE || op == SYMBOL_LT || op == SYMBOL_GT || op == SYMBOL_LE || op == SYMBOL_GE) {
+        // == | != | < | > | <= | >=
+        // TODO: relational operators do not allow complex operands
+        if (is_arithmetic_type(left->type) && is_arithmetic_type(right->type))
+            use_same_type = true;
+        else if (left_is_ptr && right_is_ptr) {
+            IR_Type* left_base = left->type->type.pointer_type;
+            IR_Type* right_base = right->type->type.pointer_type;
+            if (((op != SYMBOL_EQ && op != SYMBOL_NE) || (left_base->type_kind != TYPE_VOID && right_base->type_kind != TYPE_VOID)) && compatible_type(remove_qualifier(left_base), remove_qualifier(right_base), false) == NULL)
+                semantic_warn(node->token, "Comparison of distinct pointer types");
+        } else if ((op == SYMBOL_EQ || op == SYMBOL_NE) && left_is_ptr && is_null_pointer_constant(right))
+            right = cast_to(right, left->type);
+        else if ((op == SYMBOL_EQ || op == SYMBOL_NE) && is_null_pointer_constant(left) && right_is_ptr)
+            left = cast_to(left, right->type);
+        else if ((left_is_ptr && is_integer_type(right->type)) || (is_integer_type(left->type) && right_is_ptr))
+            semantic_warn(node->token, "Comparison between pointer and integer");
+        else {
+            semantic_error(node->token, "Invalid operands for relational operator");
+            return NULL;
+        }
+        expr->type = create_basic_type(node->token, TYPE_INT, INT_SIZE, INT_ALIGN);
+    } else if (op == SYMBOL_L_SHIFT || op == SYMBOL_R_SHIFT) {  // << | >>
+        if (is_integer_type(left->type) && is_integer_type(right->type)) {
+            expr->type = integer_promote(left->type);
+            check_const_right(ctx, true, expr->type, right, node->token);
+            left = cast_to(left, expr->type);
+            right = cast_to(right, integer_promote(right->type));
+        } else {
+            semantic_error(node->token, "Invalid operands for shift operator");
+            return NULL;
+        }
+    } else if (op == SYMBOL_ADD) {  // +
+        if (left_is_ptr && is_integer_type(right->type)) {
+            if (!check_pointer_arith(ctx, left->type, node->token)) return NULL;
+            expr->type = left->type;
+            right = cast_to(right, create_size_type(node->token, true));
+        } else if (is_integer_type(left->type) && right_is_ptr) {
+            if (!check_pointer_arith(ctx, right->type, node->token)) return NULL;
+            expr->type = right->type;
+            left = cast_to(left, create_size_type(node->token, true));
+        } else if (is_arithmetic_type(left->type) && is_arithmetic_type(right->type))
+            use_same_type = true;
+        else {
+            semantic_error(node->token, "Invalid operands to binary expression");
+            return NULL;
+        }
+    } else if (op == SYMBOL_SUB) {  // -
+        if (left_is_ptr && right_is_ptr) {
+            if (compatible_type(remove_qualifier(left->type->type.pointer_type), remove_qualifier(right->type->type.pointer_type), false) == NULL) {
+                semantic_error(node->token, "Pointer subtraction of distinct pointer types");
+                return NULL;
+            }
+            if (!check_pointer_arith(ctx, left->type, node->token)) return NULL;
+            expr->type = create_size_type(node->token, true);
+        } else if (left_is_ptr && is_integer_type(right->type)) {
+            if (!check_pointer_arith(ctx, left->type, node->token)) return NULL;
+            expr->type = left->type;
+            right = cast_to(right, create_size_type(node->token, true));
+        } else if (is_arithmetic_type(left->type) && is_arithmetic_type(right->type))
+            use_same_type = true;
+        else {
+            semantic_error(node->token, "Invalid operands to binary expression");
+            return NULL;
+        }
+    } else if (op == SYMBOL_MUL || op == SYMBOL_DIV) {  // * | /
+        if (is_arithmetic_type(left->type) && is_arithmetic_type(right->type)) {
+            use_same_type = true;
+            if (op == SYMBOL_DIV)
+                check_const_right(ctx, false, left->type, right, node->token);
+        } else {
+            semantic_error(node->token, "Invalid operands to binary expression");
+            return NULL;
+        }
+    } else {  // % | & | ^ | |
+        if (is_integer_type(left->type) && is_integer_type(right->type)) {
+            use_same_type = true;
+            if (op == SYMBOL_MOD)
+                check_const_right(ctx, false, left->type, right, node->token);
+        } else {
+            semantic_error(node->token, "Invalid operands to binary expression");
+            return NULL;
+        }
+    }
+
+    if (use_same_type) {
+        IR_Type* same_type = usual_arith_convert(left->type, right->type);
+        left = cast_to(left, same_type);
+        right = cast_to(right, same_type);
+        if (expr->type == NULL)
+            expr->type = same_type;
+    }
+    expr->expr.binary.left = left;
+    expr->expr.binary.right = right;
+
+    return expr;
 }
 
+static IR_Expression* analyze_expression(Semantic* ctx, list(AST_AssignmentExpression*) exprs);
 static IR_Expression* analyze_conditional_expression(Semantic* ctx, AST_ConditionalExpression* node) {
-    return NULL;  // placeholder
+    assert(node != NULL);
+    assert(node->token != NULL);
+
+    if (node->true_expr == NULL || node->false_expr == NULL) {
+        assert(node->true_expr == NULL && node->false_expr == NULL);
+        return analyze_binary_expression(ctx, node->binary_expr);
+    }
+
+    IR_Expression* expr = create_struct(IR_Expression);
+    expr->token = node->token;
+    expr->expr_type = EXPR_CONDITIONAL;
+    expr->is_lvalue = false;
+    IR_Expression* cond_expr = analyze_binary_expression(ctx, node->binary_expr);
+    IR_Expression* true_expr = analyze_expression(ctx, node->true_expr);
+    IR_Expression* false_expr = analyze_conditional_expression(ctx, node->false_expr);
+    if (cond_expr == NULL || true_expr == NULL || false_expr == NULL)
+        return NULL;
+    cond_expr = value_convert(cond_expr);
+    true_expr = value_convert(true_expr);
+    false_expr = value_convert(false_expr);
+    if (!is_scalar_type(cond_expr->type)) {
+        semantic_error(node->token, "Condition of conditional expression must have scalar type");
+        return NULL;
+    }
+
+    IR_Type* true_type = true_expr->type;
+    IR_Type* false_type = false_expr->type;
+    bool true_is_ptr = true_type->type_kind == TYPE_POINTER;
+    bool false_is_ptr = false_type->type_kind == TYPE_POINTER;
+    if (is_arithmetic_type(true_type) && is_arithmetic_type(false_type)) {
+        expr->type = usual_arith_convert(true_type, false_type);
+        true_expr = cast_to(true_expr, expr->type);
+        false_expr = cast_to(false_expr, expr->type);
+    } else if (true_is_ptr && false_is_ptr) {
+        IR_Type* true_base = true_type->type.pointer_type;
+        IR_Type* false_base = false_type->type.pointer_type;
+        // TODO: merge qualifiers of both pointed-to types
+        if (compatible_type(remove_qualifier(true_base), remove_qualifier(false_base), false) != NULL)
+            expr->type = true_type;
+        else if (true_base->type_kind == TYPE_VOID)
+            expr->type = true_type;
+        else if (false_base->type_kind == TYPE_VOID)
+            expr->type = false_type;
+        else {
+            semantic_warn(node->token, "Pointer type mismatch in conditional expression");
+            expr->type = create_pointer_type(node->token, create_basic_type(node->token, TYPE_VOID, VOID_SIZE, VOID_ALIGN));
+        }
+    } else if (true_is_ptr && is_integer_type(false_type)) {
+        if (!is_null_pointer_constant(false_expr))
+            semantic_warn(node->token, "Pointer/integer type mismatch in conditional expression");
+        expr->type = true_type;
+        false_expr = cast_to(false_expr, true_type);
+    } else if (false_is_ptr && is_integer_type(true_type)) {
+        if (!is_null_pointer_constant(true_expr))
+            semantic_warn(node->token, "Pointer/integer type mismatch in conditional expression");
+        expr->type = false_type;
+        true_expr = cast_to(true_expr, false_type);
+    } else if (true_type->type_kind == TYPE_VOID || false_type->type_kind == TYPE_VOID) {
+        if (true_type->type_kind != false_type->type_kind)
+            semantic_warn(node->token, "Only one operand of conditional expression is void");
+        expr->type = create_basic_type(node->token, TYPE_VOID, VOID_SIZE, VOID_ALIGN);
+    } else if ((true_type->type_kind == TYPE_STRUCT || true_type->type_kind == TYPE_UNION) && compatible_type(remove_qualifier(true_type), remove_qualifier(false_type), false) != NULL)
+        expr->type = remove_qualifier(true_type);
+    else {
+        semantic_error(node->token, "Incompatible operand types in conditional expression");
+        return NULL;
+    }
+    expr->expr.conditional.cond_expr = cond_expr;
+    expr->expr.conditional.true_expr = true_expr;
+    expr->expr.conditional.false_expr = false_expr;
+
+    return expr;
 }
 
 static IR_Expression* analyze_assignment_expression(Semantic* ctx, AST_AssignmentExpression* node) {
-    return NULL;  // placeholder
+    assert(node != NULL);
+    assert(node->token != NULL);
+
+    if (node->is_conditional)
+        return analyze_conditional_expression(ctx, node->expr.cond_expr);
+
+    IR_Expression* expr = create_struct(IR_Expression);
+    expr->token = node->token;
+    expr->expr_type = EXPR_ASSIGN;
+    expr->is_lvalue = false;
+    string op = node->expr.binary.op;
+    // = | *= | /= | %= | += | -= | <<= | >>= | &= | ^= | |=
+    assert(op == SYMBOL_ASSIGN || op == SYMBOL_MUL_ASSIGN || op == SYMBOL_DIV_ASSIGN || op == SYMBOL_MOD_ASSIGN || op == SYMBOL_ADD_ASSIGN || op == SYMBOL_SUB_ASSIGN || op == SYMBOL_L_SHIFT_ASSIGN || op == SYMBOL_R_SHIFT_ASSIGN || op == SYMBOL_AND_ASSIGN || op == SYMBOL_XOR_ASSIGN || op == SYMBOL_OR_ASSIGN);
+    expr->expr.assign.op = op;
+    IR_Expression* left = analyze_unary_expression(ctx, node->expr.binary.left);
+    IR_Expression* right = analyze_assignment_expression(ctx, node->expr.binary.right);
+    if (left == NULL || right == NULL) return NULL;
+    if (!check_modifiable_lvalue(ctx, left, node->token))
+        return NULL;
+    IR_Type* type = remove_qualifier(left->type);
+    right = value_convert(right);
+
+    if (op == SYMBOL_ASSIGN) {
+        right = convert_for_assignment(ctx, right, type, node->token);
+        if (right == NULL) return NULL;
+    } else {
+        bool is_ptr = (op == SYMBOL_ADD_ASSIGN || op == SYMBOL_SUB_ASSIGN) && type->type_kind == TYPE_POINTER && is_integer_type(right->type);
+        bool is_valid = false;
+        if (op == SYMBOL_L_SHIFT_ASSIGN || op == SYMBOL_R_SHIFT_ASSIGN || op == SYMBOL_MOD_ASSIGN || op == SYMBOL_AND_ASSIGN || op == SYMBOL_XOR_ASSIGN || op == SYMBOL_OR_ASSIGN)
+            is_valid = is_integer_type(type) && is_integer_type(right->type);
+        else
+            is_valid = is_ptr || (is_arithmetic_type(type) && is_arithmetic_type(right->type));
+        if (!is_valid) {
+            semantic_error(node->token, "Invalid operands to compound assignment");
+            return NULL;
+        }
+        if (is_ptr && !check_pointer_arith(ctx, type, node->token))
+            return NULL;
+        if (op == SYMBOL_L_SHIFT_ASSIGN || op == SYMBOL_R_SHIFT_ASSIGN)
+            check_const_right(ctx, true, integer_promote(type), right, node->token);
+        else if (op == SYMBOL_DIV_ASSIGN || op == SYMBOL_MOD_ASSIGN)
+            check_const_right(ctx, false, type, right, node->token);
+
+        if (is_ptr)
+            right = cast_to(right, create_size_type(node->token, true));
+        else if (op == SYMBOL_L_SHIFT_ASSIGN || op == SYMBOL_R_SHIFT_ASSIGN)
+            right = cast_to(right, integer_promote(right->type));
+        else
+            right = cast_to(right, usual_arith_convert(type, right->type));
+    }
+    expr->expr.assign.left = left;
+    expr->expr.assign.right = right;
+    expr->type = type;
+
+    return expr;
 }
 
 static IR_Expression* analyze_expression(Semantic* ctx, list(AST_AssignmentExpression*) exprs) {

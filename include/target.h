@@ -5,6 +5,7 @@
 #include <float.h>
 #include <limits.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // Supported targets only:
@@ -51,6 +52,8 @@
 #define LONG_DOUBLE_SIZE sizeof(long double)
 #define BOOL_SIZE sizeof(_Bool)
 #define POINTER_SIZE sizeof(void*)
+#define SIZE_T_SIZE sizeof(size_t)
+#define PTRDIFF_SIZE sizeof(ptrdiff_t)
 #define ENUM_SIZE sizeof(int)
 
 #define VOID_ALIGN 0
@@ -107,7 +110,7 @@
 #define TARGET_MAXUINT_MAX TARGET_UNSIGNED_LONG_LONG_MAX
 #define TARGET_MAXUINT_MIN TARGET_UNSIGNED_LONG_LONG_MIN
 
-#define TARGET_PTRDIFF_MAX (TARGET_UMAX_OF_SIZE(POINTER_SIZE) >> 1)
+#define TARGET_PTRDIFF_MAX (TARGET_UMAX_OF_SIZE(PTRDIFF_SIZE) >> 1)
 
 #ifdef __STDC_NO_COMPLEX__
 #define FLOAT_COMPLEX_SIZE (2 * sizeof(float))
