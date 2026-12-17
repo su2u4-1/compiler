@@ -25,7 +25,7 @@ int hex_digit_value(char c) {
 
 #define is_negative(a) (!a.is_unsigned && ((a.value >> 63) & 1) != 0)
 #define as_int64(v) (v <= (uint64_t)INT64_MAX ? (int64_t)v : -(int64_t)~v - 1)
-#define with_value(v) normalize_integer((Integer){.value = v, .count_of_bits = a.count_of_bits, .is_unsigned = a.is_unsigned}, NULL)
+#define with_value(v) normalize_integer((Integer){.value = v, .count_of_bits = a.count_of_bits, .source_type = a.source_type, .is_unsigned = a.is_unsigned}, NULL)
 
 #define u128_is_zero(a) (a.hi == 0 && a.lo == 0)
 #define check_float_ab \
@@ -34,6 +34,18 @@ int hex_digit_value(char c) {
     assert(a.kind == b.kind)
 
 static const uint64_t one_u64 = 1;
+
+static IntegerSourceType default_source_type(uint8_t count_of_bits, bool is_unsigned) {
+    if (count_of_bits <= CHAR_SIZE * 8)
+        return is_unsigned ? SOURCE_TYPE_UNSIGNED_CHAR : SOURCE_TYPE_SIGNED_CHAR;
+    if (count_of_bits <= SHORT_SIZE * 8)
+        return is_unsigned ? SOURCE_TYPE_UNSIGNED_SHORT : SOURCE_TYPE_SHORT;
+    if (count_of_bits <= INT_SIZE * 8)
+        return is_unsigned ? SOURCE_TYPE_UNSIGNED_INT : SOURCE_TYPE_INT;
+    if (count_of_bits <= LONG_SIZE * 8)
+        return is_unsigned ? SOURCE_TYPE_UNSIGNED_LONG : SOURCE_TYPE_LONG;
+    return is_unsigned ? SOURCE_TYPE_UNSIGNED_LONG_LONG : SOURCE_TYPE_LONG_LONG;
+}
 
 static Integer normalize_integer(Integer a, bool* changed) {
     check_int(a);
@@ -52,10 +64,10 @@ Integer uintmax_to_integer(uintmax_t v, uint8_t count_of_bits, TVStatus* status)
     assert(count_of_bits >= 1 && count_of_bits <= 64);
     if (v > UINT64_MAX) {
         if (status) *status = TV_OVERFLOW;
-        return (Integer){.value = 0, .count_of_bits = count_of_bits, .is_unsigned = true};
+        return (Integer){.value = 0, .count_of_bits = count_of_bits, .source_type = default_source_type(count_of_bits, true), .is_unsigned = true};
     }
     bool changed = false;
-    Integer r = normalize_integer((Integer){.value = v, .count_of_bits = count_of_bits, .is_unsigned = true}, &changed);
+    Integer r = normalize_integer((Integer){.value = v, .count_of_bits = count_of_bits, .source_type = default_source_type(count_of_bits, true), .is_unsigned = true}, &changed);
     if (status) *status = changed ? TV_OVERFLOW : TV_OK;
     return r;
 }
@@ -63,10 +75,10 @@ Integer intmax_to_integer(intmax_t v, uint8_t count_of_bits, TVStatus* status) {
     assert(count_of_bits >= 1 && count_of_bits <= 64);
     if (v < INT64_MIN || v > INT64_MAX) {
         if (status) *status = TV_OVERFLOW;
-        return (Integer){.value = 0, .count_of_bits = count_of_bits, .is_unsigned = false};
+        return (Integer){.value = 0, .count_of_bits = count_of_bits, .source_type = default_source_type(count_of_bits, false), .is_unsigned = false};
     }
     bool changed = false;
-    Integer r = normalize_integer((Integer){.value = (uint64_t)v, .count_of_bits = count_of_bits, .is_unsigned = false}, &changed);
+    Integer r = normalize_integer((Integer){.value = (uint64_t)v, .count_of_bits = count_of_bits, .source_type = default_source_type(count_of_bits, false), .is_unsigned = false}, &changed);
     if (status) *status = changed ? TV_OVERFLOW : TV_OK;
     return r;
 }
@@ -92,7 +104,7 @@ intmax_t integer_to_intmax(Integer v, TVStatus* status) {
 Integer integer_add(Integer a, Integer b, TVStatus* status) {
     check_int_ab;
     bool changed = false;
-    Integer r = normalize_integer((Integer){.value = a.value + b.value, .count_of_bits = a.count_of_bits, .is_unsigned = a.is_unsigned}, &changed);
+    Integer r = normalize_integer((Integer){.value = a.value + b.value, .count_of_bits = a.count_of_bits, .source_type = a.source_type, .is_unsigned = a.is_unsigned}, &changed);
     bool overflow = a.count_of_bits < 64 ? changed : is_negative(a) == is_negative(b) && is_negative(r) != is_negative(a);
     if (status) *status = (!a.is_unsigned && overflow) ? TV_OVERFLOW : TV_OK;
     return r;
@@ -100,7 +112,7 @@ Integer integer_add(Integer a, Integer b, TVStatus* status) {
 Integer integer_sub(Integer a, Integer b, TVStatus* status) {
     check_int_ab;
     bool changed = false;
-    Integer r = normalize_integer((Integer){.value = a.value - b.value, .count_of_bits = a.count_of_bits, .is_unsigned = a.is_unsigned}, &changed);
+    Integer r = normalize_integer((Integer){.value = a.value - b.value, .count_of_bits = a.count_of_bits, .source_type = a.source_type, .is_unsigned = a.is_unsigned}, &changed);
     bool overflow = a.count_of_bits < 64 ? changed : is_negative(a) != is_negative(b) && is_negative(r) != is_negative(a);
     if (status) *status = (!a.is_unsigned && overflow) ? TV_OVERFLOW : TV_OK;
     return r;
@@ -207,7 +219,7 @@ bool integer_is_zero(Integer a) {
 }
 Integer integer_cast(Integer a, uint8_t count_of_bits, bool is_unsigned) {
     check_int(a);
-    return normalize_integer((Integer){.value = a.value, .count_of_bits = count_of_bits, .is_unsigned = is_unsigned}, NULL);
+    return normalize_integer((Integer){.value = a.value, .count_of_bits = count_of_bits, .source_type = default_source_type(count_of_bits, is_unsigned), .is_unsigned = is_unsigned}, NULL);
 }
 
 static const int float_exp_bits[] = {
@@ -249,6 +261,12 @@ static Float float_format(uint8_t count_of_bits) {
         case 128: r.kind = FLOAT_KIND_128; break;
         default: assert(false); break;
     }
+    if (count_of_bits == FLOAT_SIZE * 8)
+        r.source_type = SOURCE_TYPE_FLOAT;
+    else if (count_of_bits == DOUBLE_SIZE * 8)
+        r.source_type = SOURCE_TYPE_DOUBLE;
+    else
+        r.source_type = SOURCE_TYPE_LONG_DOUBLE;
     return r;
 }
 static int u128_len(U128 a) {
@@ -534,7 +552,7 @@ Float integer_to_float(Integer a, uint8_t count_of_bits) {
 }
 Integer float_to_integer(Float a, uint8_t count_of_bits, bool is_unsigned, TVStatus* status) {
     check_float(a);
-    Integer zero = normalize_integer((Integer){.value = 0, .count_of_bits = count_of_bits, .is_unsigned = is_unsigned}, NULL);
+    Integer zero = normalize_integer((Integer){.value = 0, .count_of_bits = count_of_bits, .source_type = default_source_type(count_of_bits, is_unsigned), .is_unsigned = is_unsigned}, NULL);
     if (status) *status = TV_FLOAT_OUT_OF_RANGE;
     if (a.flag != TV_FLOAT_NORMAL) return zero;
     int e;
@@ -559,12 +577,14 @@ Integer float_to_integer(Float a, uint8_t count_of_bits, bool is_unsigned, TVSta
     }
     if (mag > limit) return zero;
     if (status) *status = TV_OK;
-    return normalize_integer((Integer){.value = neg ? 0 - mag : mag, .count_of_bits = count_of_bits, .is_unsigned = is_unsigned}, NULL);
+    return normalize_integer((Integer){.value = neg ? 0 - mag : mag, .count_of_bits = count_of_bits, .source_type = default_source_type(count_of_bits, is_unsigned), .is_unsigned = is_unsigned}, NULL);
 }
 
 Integer parse_literal_to_integer(const char* s, TVStatus* status) {
     static const uint8_t rank_bits[] = {INT_SIZE * 8, LONG_SIZE * 8, LONG_LONG_SIZE * 8};
-    Integer r = {.value = 0, .count_of_bits = INT_SIZE * 8, .is_unsigned = false};
+    static const IntegerSourceType rank_signed[] = {SOURCE_TYPE_INT, SOURCE_TYPE_LONG, SOURCE_TYPE_LONG_LONG};
+    static const IntegerSourceType rank_unsigned[] = {SOURCE_TYPE_UNSIGNED_INT, SOURCE_TYPE_UNSIGNED_LONG, SOURCE_TYPE_UNSIGNED_LONG_LONG};
+    Integer r = {.value = 0, .count_of_bits = INT_SIZE * 8, .source_type = SOURCE_TYPE_INT, .is_unsigned = false};
     if (status) *status = TV_INVALID_LITERAL;
 
     unsigned base = 10;
@@ -609,6 +629,7 @@ Integer parse_literal_to_integer(const char* s, TVStatus* status) {
 
     r.value = v;
     r.count_of_bits = LONG_LONG_SIZE * 8;
+    r.source_type = SOURCE_TYPE_UNSIGNED_LONG_LONG;
     r.is_unsigned = true;
     if (overflow) {
         if (status) *status = TV_OVERFLOW;
@@ -619,11 +640,13 @@ Integer parse_literal_to_integer(const char* s, TVStatus* status) {
         uint64_t umax = UINT64_MAX >> (64 - rank_bits[k]);
         if (!u && v <= (umax >> 1)) {
             r.count_of_bits = rank_bits[k];
+            r.source_type = rank_signed[k];
             r.is_unsigned = false;
             return r;
         }
         if ((u || base != 10) && v <= umax) {
             r.count_of_bits = rank_bits[k];
+            r.source_type = rank_unsigned[k];
             return r;
         }
     }
@@ -706,15 +729,19 @@ Float parse_literal_to_float(const char* s, TVStatus* status) {
     if (is_hex ? !has_exp : !has_point && !has_exp) return r;
 
     uint8_t bits = DOUBLE_SIZE * 8;
+    FloatSourceType source_type = SOURCE_TYPE_DOUBLE;
     if (s[i] == 'f' || s[i] == 'F') {
         bits = FLOAT_SIZE * 8;
+        source_type = SOURCE_TYPE_FLOAT;
         i++;
     } else if (s[i] == 'l' || s[i] == 'L') {
         bits = LONG_DOUBLE_BITS;
+        source_type = SOURCE_TYPE_LONG_DOUBLE;
         i++;
     }
     if (s[i] != '\0') return r;
     r = float_format(bits);
+    r.source_type = source_type;
 
     TVStatus st = TV_OK;
 #define DIGIT_CHAR(k) s[(k) < int_len ? int_begin + (k) : frac_begin + (k) - int_len]

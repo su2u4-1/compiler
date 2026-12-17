@@ -46,6 +46,7 @@ struct InitNode {
 void report_error(Semantic* ctx, Token* token, char* msg, bool is_warning);
 IR_Scope* create_scope(IR_Scope* parent, IR_ScopeKind kind);
 IR_Symbol* create_symbol(Token* token, string name, IR_Type* type, IR_SymbolKind kind);
+IR_Symbol* find_symbol(IR_Scope* scope, string name, bool search_names, bool current_only);
 IR_Symbol* declare_name(Semantic* ctx, Token* id, IR_Type* type, IR_SymbolKind kind, string storage);
 bool eval_const_int(IR_Expression* expr, intmax_t* out);
 bool is_complete_type(IR_Type* type);

@@ -1,4 +1,5 @@
 #include "semantic_internal.h"
+#include "target.h"
 
 static IR_Expression* value_convert(IR_Expression* expr) {
     return NULL;  // placeholder
@@ -138,11 +139,142 @@ static void check_const_right(Semantic* ctx, bool is_shift, IR_Type* left_type, 
         semantic_warn(token, "Division by zero");
 }
 
-static void analyze_generic_association(Semantic* ctx, AST_GenericAssociation* node) {
+static IR_Type* get_type_by_integer_literal(Integer* literal, Token* token) {
+    switch (literal->source_type) {
+        case SOURCE_TYPE_INT: return create_basic_type(token, TYPE_INT, INT_SIZE, INT_ALIGN);
+        case SOURCE_TYPE_UNSIGNED_INT: return create_basic_type(token, TYPE_U_INT, UNSIGNED_INT_SIZE, UNSIGNED_INT_ALIGN);
+        case SOURCE_TYPE_LONG: return create_basic_type(token, TYPE_LONG, LONG_SIZE, LONG_ALIGN);
+        case SOURCE_TYPE_UNSIGNED_LONG: return create_basic_type(token, TYPE_U_LONG, UNSIGNED_LONG_SIZE, UNSIGNED_LONG_ALIGN);
+        case SOURCE_TYPE_LONG_LONG: return create_basic_type(token, TYPE_LONG_LONG, LONG_LONG_SIZE, LONG_LONG_ALIGN);
+        case SOURCE_TYPE_UNSIGNED_LONG_LONG: return create_basic_type(token, TYPE_U_LONG_LONG, UNSIGNED_LONG_LONG_SIZE, UNSIGNED_LONG_LONG_ALIGN);
+        case SOURCE_TYPE_CHAR:
+        case SOURCE_TYPE_SIGNED_CHAR:
+        case SOURCE_TYPE_UNSIGNED_CHAR:
+        case SOURCE_TYPE_SHORT:
+        case SOURCE_TYPE_UNSIGNED_SHORT:
+        default: assert(false); return NULL;
+    }
 }
 
+static IR_Expression* analyze_expression(Semantic* ctx, list(AST_AssignmentExpression*) exprs);
 static IR_Expression* analyze_primary_expression(Semantic* ctx, AST_PrimaryExpression* node) {
-    return NULL;  // placeholder
+    assert(node != NULL);
+    assert(node->token != NULL);
+
+    IR_Expression* expr = create_struct(IR_Expression);
+    expr->token = node->token;
+    expr->is_lvalue = false;
+    switch (node->primary_type) {
+        case PRIMARY_IDENTIFIER:
+            expr->expr.symbol = find_symbol(ctx->scope, node->primary.identifier->value, true, false);
+            if (expr->expr.symbol == NULL) {
+                semantic_error(node->token, string_splice("Undeclared identifier '%s'", node->primary.identifier->value));
+                return NULL;
+            }
+            switch (expr->expr.symbol->kind) {
+                case SYMBOL_VAR:
+                    expr->expr_type = EXPR_VAR;
+                    expr->is_lvalue = true;
+                    expr->type = expr->expr.symbol->type;
+                    break;
+                case SYMBOL_FUNC:
+                    expr->expr_type = EXPR_VAR;
+                    expr->type = expr->expr.symbol->type;
+                    break;
+                case SYMBOL_ENUM_CONST:
+                    expr->expr_type = EXPR_CONSTANT_INT;
+                    expr->expr.int_value = intmax_to_integer(expr->expr.symbol->enum_value, INT_SIZE * 8, NULL);
+                    expr->type = get_type_by_integer_literal(&expr->expr.int_value, node->token);
+                    break;
+                case SYMBOL_TYPEDEF:
+                case SYMBOL_TAG:
+                case SYMBOL_LABEL:
+                default: assert(false);
+            }
+            break;
+        case PRIMARY_INTEGER_CONSTANT:
+            expr->expr_type = EXPR_CONSTANT_INT;
+            expr->expr.int_value = node->primary.integer_constant->literal.integer;
+            expr->type = get_type_by_integer_literal(&expr->expr.int_value, node->token);
+            break;
+        case PRIMARY_CHARACTER_CONSTANT:
+            expr->expr_type = EXPR_CONSTANT_INT;
+            expr->expr.int_value = node->primary.character_constant->literal.integer;
+            expr->type = get_type_by_integer_literal(&expr->expr.int_value, node->token);
+            break;
+        case PRIMARY_FLOATING_CONSTANT:
+            expr->expr_type = EXPR_CONSTANT_FLOAT;
+            expr->expr.float_value = node->primary.floating_constant->literal.floating;
+            switch (expr->expr.float_value.source_type) {
+                case SOURCE_TYPE_FLOAT: expr->type = create_basic_type(node->token, TYPE_FLOAT, FLOAT_SIZE, FLOAT_ALIGN); break;
+                case SOURCE_TYPE_DOUBLE: expr->type = create_basic_type(node->token, TYPE_DOUBLE, DOUBLE_SIZE, DOUBLE_ALIGN); break;
+                case SOURCE_TYPE_LONG_DOUBLE: expr->type = create_basic_type(node->token, TYPE_LONG_DOUBLE, LONG_DOUBLE_SIZE, LONG_DOUBLE_ALIGN); break;
+                default: assert(false);
+            }
+            break;
+        case PRIMARY_STRING_LITERAL: {
+            expr->expr_type = EXPR_STRING;
+            expr->expr.string_literal = node->primary.string_literal->literal.str;
+            expr->type = create_struct(IR_Type);
+            uintmax_t length = node->primary.string_literal->literal.str.length + 1;
+            *expr->type = (IR_Type){.token = node->token, .type.array = {.element_type = create_basic_type(node->token, TYPE_CHAR, CHAR_SIZE, CHAR_ALIGN), .length = length}, .type_kind = TYPE_ARRAY, .size = length * CHAR_SIZE, .align = CHAR_ALIGN};
+            expr->is_lvalue = true;
+            break;
+        }
+        case PRIMARY_EXPRESSION:
+            return analyze_expression(ctx, node->primary.expr);
+        case PRIMARY_GENERIC_SELECTION: {
+            IR_Expression* exp = analyze_assignment_expression(ctx, node->primary.generic_selection.expr);
+            if (exp == NULL) return NULL;
+            IR_Type* target_type = value_convert(exp)->type;
+            IR_Expression* default_expr = NULL;
+            IR_Expression* result = NULL;
+            bool has_error = false, has_default = false;
+            list(IR_Type*) generic_types = create_list(IR_Type*);
+            foreach (AST_GenericAssociation*, assoc, node->primary.generic_selection.generic_assoc_list) {
+                IR_Expression* assoc_expr = analyze_assignment_expression(ctx, assoc->assignment_expr);
+                if (assoc_expr == NULL) has_error = true;
+                if (assoc->type_name != NULL) {
+                    IR_Type* assoc_type = analyze_type_name(ctx, assoc->type_name);
+                    if (assoc_type == NULL)
+                        has_error = true;
+                    else if (!is_complete_type(assoc_type)) {
+                        semantic_error(assoc->token, "Generic association has incomplete type");
+                        has_error = true;
+                    } else if (assoc_type->type_kind == TYPE_FUNCTION) {
+                        semantic_error(assoc->token, "Generic association has function type");
+                        has_error = true;
+                    } else {
+                        foreach (IR_Type*, t, generic_types) {
+                            if (compatible_type(t, assoc_type, true)) {
+                                semantic_error(assoc->token, "Duplicate generic association type");
+                                has_error = true;
+                                goto break_foreach_in_analyze_primary_expression;
+                            }
+                        }
+                        append(generic_types, assoc_type);
+                        if (compatible_type(target_type, assoc_type, true))
+                            result = assoc_expr;
+                    break_foreach_in_analyze_primary_expression:;
+                    }
+                } else {
+                    if (has_default) {
+                        semantic_error(assoc->token, "Duplicate default association in generic selection");
+                        has_error = true;
+                    }
+                    default_expr = assoc_expr;
+                    has_default = true;
+                }
+            }
+            if (has_error) return NULL;
+            else if (result != NULL) return result;
+            else if (default_expr != NULL) return default_expr;
+            semantic_error(node->token, "No matching generic association and no default association");
+            return NULL;
+        }
+        default: assert(false);
+    }
+    return expr;
 }
 
 static IR_Expression* analyze_postfix_compound_literal(Semantic* ctx, Token* token, AST_TypeName* type_name, list(AST_InitializerItem*) initializer_list) {
@@ -175,7 +307,6 @@ static IR_Expression* analyze_postfix_compound_literal(Semantic* ctx, Token* tok
     return expr;
 }
 
-static IR_Expression* analyze_expression(Semantic* ctx, list(AST_AssignmentExpression*) exprs);
 static IR_Expression* analyze_postfix_expression(Semantic* ctx, AST_PostfixExpression* node);
 static IR_Expression* analyze_postfix_array_access(Semantic* ctx, Token* token, AST_PostfixExpression* postfix_expr, list(AST_AssignmentExpression*) index_expr) {
     IR_Expression* expr = create_struct(IR_Expression);
@@ -402,7 +533,7 @@ static IR_Expression* analyze_unary_expression(Semantic* ctx, AST_UnaryExpressio
             return NULL;
         expr->expr_type = EXPR_CONSTANT_INT;
         expr->is_lvalue = false;
-        expr->expr.int_value = value;
+        expr->expr.int_value = uintmax_to_integer(value, SIZE_T_SIZE * 8, NULL);
         expr->type = create_size_type(node->token, false);
     } else if (node->expr_type == UNARY_UNARY_OP) {
         string op = node->expr.unary_op.op;
@@ -475,7 +606,7 @@ static IR_Expression* analyze_unary_expression(Semantic* ctx, AST_UnaryExpressio
                 return NULL;
             expr->expr_type = EXPR_CONSTANT_INT;
             expr->is_lvalue = false;
-            expr->expr.int_value = value;
+            expr->expr.int_value = uintmax_to_integer(value, SIZE_T_SIZE * 8, NULL);
             expr->type = create_size_type(node->token, false);
         } else if (node->expr.prefix.op == SYMBOL_INCREMENT || node->expr.prefix.op == SYMBOL_DECREMENT) {
             if (!is_scalar_type(operand->type)) {

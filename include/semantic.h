@@ -3,6 +3,7 @@
 
 #include "ast.h"
 #include "lib.h"
+#include "target.h"
 
 typedef struct IR_Symbol IR_Symbol;
 typedef struct IR_Scope IR_Scope;
@@ -73,12 +74,9 @@ struct IR_Expression {
     IR_Type* type;
     union {
         IR_Symbol* symbol;
-        struct {
-            char* str;
-            size_t length;
-        } string_literal;
-        uintmax_t int_value;  // int | enum constant | char
-        long double float_value;
+        StringLiteral string_literal;
+        Integer int_value;  // int | enum constant | char
+        Float float_value;
         struct {
             IR_Expression* expr;
             bool is_increment;  // true: ++, false: --

@@ -169,6 +169,26 @@ typedef enum {
     TV_UNORDERED,
 } TVCompare;
 
+typedef enum FloatSourceType {
+    SOURCE_TYPE_FLOAT,
+    SOURCE_TYPE_DOUBLE,
+    SOURCE_TYPE_LONG_DOUBLE,
+} FloatSourceType;
+
+typedef enum IntegerSourceType {
+    SOURCE_TYPE_CHAR,
+    SOURCE_TYPE_SIGNED_CHAR,
+    SOURCE_TYPE_UNSIGNED_CHAR,
+    SOURCE_TYPE_SHORT,
+    SOURCE_TYPE_UNSIGNED_SHORT,
+    SOURCE_TYPE_INT,
+    SOURCE_TYPE_UNSIGNED_INT,
+    SOURCE_TYPE_LONG,
+    SOURCE_TYPE_UNSIGNED_LONG,
+    SOURCE_TYPE_LONG_LONG,
+    SOURCE_TYPE_UNSIGNED_LONG_LONG,
+} IntegerSourceType;
+
 typedef struct Float {
     uint64_t lo, hi;
     enum {
@@ -182,6 +202,7 @@ typedef struct Float {
         TV_FLOAT_INF,
         TV_FLOAT_NORMAL,
     } flag;
+    FloatSourceType source_type;
     uint16_t exp;
     bool sign;
 } Float;
@@ -189,6 +210,7 @@ typedef struct Float {
 typedef struct Integer {
     uint64_t value;
     uint8_t count_of_bits;  // 1..64
+    IntegerSourceType source_type;
     bool is_unsigned;
 } Integer;
 

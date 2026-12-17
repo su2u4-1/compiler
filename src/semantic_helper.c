@@ -21,6 +21,22 @@ IR_Symbol* create_symbol(Token* token, string name, IR_Type* type, IR_SymbolKind
     return symbol;
 }
 
+IR_Symbol* find_symbol(IR_Scope* scope, string name, bool search_names, bool current_only) {
+    assert(scope != NULL);
+    assert(name != NULL);
+    IR_Scope* s = scope;
+    while (s != NULL) {
+        foreach (IR_Symbol*, symbol, (search_names ? s->names : s->tags)) {
+            if (symbol->name == name)
+                return symbol;
+        }
+        if (current_only)
+            break;
+        s = s->parent;
+    }
+    return NULL;
+}
+
 IR_Symbol* declare_name(Semantic* ctx, Token* id, IR_Type* type, IR_SymbolKind kind, string storage) {
     return NULL;  // placeholder
 }

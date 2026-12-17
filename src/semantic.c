@@ -18,22 +18,6 @@ static void static_assert_report(Semantic* ctx, Token* token, StringLiteral str)
     fputc('\n', stderr);
 }
 
-static IR_Symbol* find_symbol(IR_Scope* scope, string name, bool search_names, bool current_only) {
-    assert(scope != NULL);
-    assert(name != NULL);
-    IR_Scope* s = scope;
-    while (s != NULL) {
-        foreach (IR_Symbol*, symbol, (search_names ? s->names : s->tags)) {
-            if (symbol->name == name)
-                return symbol;
-        }
-        if (current_only)
-            break;
-        s = s->parent;
-    }
-    return NULL;
-}
-
 static void update_cursor(InitCursor* cursor) {
     assert(cursor != NULL);
     *cursor = (InitCursor){.node = cursor->node->next, .designator = NULL, .expr = NULL};

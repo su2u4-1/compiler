@@ -24,8 +24,7 @@ typedef struct Token {
     string value;
     union {
         StringLiteral str;  // TOKEN_STRING
-        int character;      // TOKEN_CHAR
-        Integer integer;    // TOKEN_INT
+        Integer integer;    // TOKEN_INT | TOKEN_CHAR
         Float floating;     // TOKEN_FLOAT
     } literal;
     size_t line;

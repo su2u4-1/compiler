@@ -92,7 +92,7 @@ static Token* char_token(ppToken* t) {
         return create_token(TOKEN_SYNTAX_ERROR_CHAR, t);
 
     Token* token = create_token(TOKEN_CHAR, t);
-    token->literal.character = literal;
+    token->literal.integer = intmax_to_integer(literal, INT_SIZE * 8, NULL);
     return token;
 }
 
