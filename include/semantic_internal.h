@@ -45,18 +45,21 @@ struct InitNode {
 
 void report_error(Semantic* ctx, Token* token, char* msg, bool is_warning);
 IR_Scope* create_scope(IR_Scope* parent, IR_ScopeKind kind);
+IR_Symbol* create_symbol(Token* token, string name, IR_Type* type, IR_SymbolKind kind);
 IR_Symbol* declare_name(Semantic* ctx, Token* id, IR_Type* type, IR_SymbolKind kind, string storage);
 bool eval_const_int(IR_Expression* expr, intmax_t* out);
 bool is_complete_type(IR_Type* type);
 IR_Expression* convert_for_assignment(Semantic* ctx, IR_Expression* expr, IR_Type* target_type, Token* token);
 bool is_integer_type(IR_Type* type);
 IR_Type* create_basic_type(Token* token, IR_TypeKind kind, uintmax_t size, uintmax_t align);
+IR_Type* add_qualifier(IR_Type* type, bool is_const, bool is_volatile, bool is_restrict);
 bool is_null_pointer_constant(IR_Expression* expr);
 ListNode* find_member(list(IR_StructUnionDecl*) members, string name);
 IR_StructUnionDecl* find_duplicate_member(list(IR_StructUnionDecl*) outer, list(IR_StructUnionDecl*) inner);
 void convert_init_tree(InitNode* tree, bool has_base, list(IR_Initializer*) result);
 uintmax_t get_type_size(IR_Type* type);
 uintmax_t get_type_align(IR_Type* type);
+InitNode* create_init_tree(IR_Type* type);
 
 // stmt & expr
 
@@ -66,6 +69,7 @@ IR_CompoundStatement* analyze_compound_stmt(Semantic* ctx, list(AST_DeclStmt*) s
 
 // other
 
+void analyze_initializer(Semantic* ctx, AST_Initializer* node, IR_Type** target_type, InitNode* tree);
 IR_Type* analyze_type_name(Semantic* ctx, AST_TypeName* node);
 list(IR_Decl*) analyze_var_decl(Semantic* ctx, AST_VarDecl* node);
 

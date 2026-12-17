@@ -18,12 +18,6 @@ static void static_assert_report(Semantic* ctx, Token* token, StringLiteral str)
     fputc('\n', stderr);
 }
 
-static IR_Symbol* create_symbol(Token* token, string name, IR_Type* type, IR_SymbolKind kind) {
-    IR_Symbol* symbol = create_struct(IR_Symbol);
-    *symbol = (IR_Symbol){.token = token, .name = name, .type = type, .kind = kind, .linkage = LINKAGE_NONE};
-    return symbol;
-}
-
 static IR_Symbol* find_symbol(IR_Scope* scope, string name, bool search_names, bool current_only) {
     assert(scope != NULL);
     assert(name != NULL);
@@ -49,12 +43,6 @@ static void update_cursor(InitCursor* cursor) {
     list(AST_Designator*) designation = ((AST_InitializerItem*)cursor->node->data)->designation;
     if (!list_empty(designation))
         cursor->designator = designation->head;
-}
-
-static InitNode* create_init_tree(IR_Type* type) {
-    InitNode* node = create_struct(InitNode);
-    *node = (InitNode){.token = NULL, .type = type, .offset = 0, .expr = NULL, .member = NULL, .index = 0, .is_set = false, .head = NULL, .tail = NULL, .next = NULL};
-    return node;
 }
 
 static InitNode* get_child(InitNode* parent, uintmax_t index, IR_StructUnionDecl* member, IR_Type* type, uintmax_t offset, Token* token) {
@@ -582,25 +570,18 @@ static DeclSpecInfo* analyze_decl_specs(Semantic* ctx, list(AST_DeclSpec*) decl_
         return NULL;
     }
     IR_Type* qualified = other;
-    if (other->type_kind == TYPE_ARRAY && (is_const || is_volatile || is_restrict)) {
-        while (qualified->type_kind == TYPE_ARRAY) {
-            IR_Type* element_type = create_struct(IR_Type);
-            memcpy(element_type, qualified->type.array.element_type, sizeof(IR_Type));
-            qualified->type.array.element_type = element_type;
-            qualified = element_type;
-        }
+    while (qualified->type_kind == TYPE_ARRAY)
+        qualified = qualified->type.array.element_type;
+    if (is_restrict && (qualified->type_kind != TYPE_POINTER || qualified->type.pointer_type->type_kind == TYPE_FUNCTION)) {
+        semantic_error(other->token, "'restrict' requires a pointer to an object type");
+        is_restrict = false;
     }
-    qualified->is_const |= is_const;
-    qualified->is_volatile |= is_volatile;
+    other = add_qualifier(other, is_const, is_volatile, is_restrict);
     other->size = get_type_size(other);
     other->align = get_type_align(other);
     decl_spec_info->type = other;
     if (decl_spec_info->is_thread_local && decl_spec_info->storage != NULL && decl_spec_info->storage != KEYWORD_EXTERN && decl_spec_info->storage != KEYWORD_STATIC)
         semantic_error(other->token, "Thread-local storage class is only allowed with 'extern' or 'static'");
-    if (is_restrict && (qualified->type_kind != TYPE_POINTER || qualified->type.pointer_type->type_kind == TYPE_FUNCTION))
-        semantic_error(other->token, "'restrict' requires a pointer to an object type");
-    else
-        qualified->is_restrict |= is_restrict;
     if (is_atomic && (other->type_kind == TYPE_FUNCTION || other->type_kind == TYPE_ARRAY))
         semantic_error(other->token, "'atomic' qualifier is not allowed for function or array types");
     else
@@ -882,7 +863,6 @@ static void analyze_error_initializer(Semantic* ctx, AST_Initializer* node) {
         analyze_assignment_expression(ctx, node->init.assignment_expr);
 }
 
-static void analyze_initializer(Semantic* ctx, AST_Initializer* node, IR_Type** target_type, InitNode* tree);
 static void analyze_initializer_items(Semantic* ctx, IR_Type* type, InitCursor* cursor, bool is_braced, InitNode* tree) {
     assert(cursor != NULL);
     assert(cursor->node != NULL);
@@ -1051,7 +1031,7 @@ static void analyze_initializer_items(Semantic* ctx, IR_Type* type, InitCursor* 
     }
 }
 
-static void analyze_initializer(Semantic* ctx, AST_Initializer* node, IR_Type** target_type, InitNode* tree) {
+void analyze_initializer(Semantic* ctx, AST_Initializer* node, IR_Type** target_type, InitNode* tree) {
     assert(node != NULL);
     assert(node->token != NULL);
     assert(target_type != NULL);

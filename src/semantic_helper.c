@@ -15,6 +15,12 @@ IR_Scope* create_scope(IR_Scope* parent, IR_ScopeKind kind) {
     return scope;
 }
 
+IR_Symbol* create_symbol(Token* token, string name, IR_Type* type, IR_SymbolKind kind) {
+    IR_Symbol* symbol = create_struct(IR_Symbol);
+    *symbol = (IR_Symbol){.token = token, .name = name, .type = type, .kind = kind, .linkage = LINKAGE_NONE};
+    return symbol;
+}
+
 IR_Symbol* declare_name(Semantic* ctx, Token* id, IR_Type* type, IR_SymbolKind kind, string storage) {
     return NULL;  // placeholder
 }
@@ -61,6 +67,20 @@ IR_Type* create_basic_type(Token* token, IR_TypeKind kind, uintmax_t size, uintm
     IR_Type* type = create_struct(IR_Type);
     *type = (IR_Type){.token = token, .type_kind = kind, .size = size, .align = align};
     return type;
+}
+
+IR_Type* add_qualifier(IR_Type* type, bool is_const, bool is_volatile, bool is_restrict) {
+    if (!is_const && !is_volatile && !is_restrict)
+        return type;
+    IR_Type* result = create_struct(IR_Type);
+    *result = *type;
+    if (type->type_kind != TYPE_ARRAY) {
+        result->is_const |= is_const;
+        result->is_volatile |= is_volatile;
+        result->is_restrict |= is_restrict;
+    } else
+        result->type.array.element_type = add_qualifier(type->type.array.element_type, is_const, is_volatile, is_restrict);
+    return result;
 }
 
 bool is_null_pointer_constant(IR_Expression* expr) {
@@ -188,4 +208,10 @@ uintmax_t get_type_align(IR_Type* type) {
         case TYPE_ENUM: return ENUM_ALIGN;
         default: assert(false);
     }
+}
+
+InitNode* create_init_tree(IR_Type* type) {
+    InitNode* node = create_struct(InitNode);
+    *node = (InitNode){.token = NULL, .type = type, .offset = 0, .expr = NULL, .member = NULL, .index = 0, .is_set = false, .head = NULL, .tail = NULL, .next = NULL};
+    return node;
 }

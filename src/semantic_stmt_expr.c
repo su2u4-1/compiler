@@ -145,8 +145,217 @@ static IR_Expression* analyze_primary_expression(Semantic* ctx, AST_PrimaryExpre
     return NULL;  // placeholder
 }
 
+static IR_Expression* analyze_expression(Semantic* ctx, list(AST_AssignmentExpression*) exprs);
 static IR_Expression* analyze_postfix_expression(Semantic* ctx, AST_PostfixExpression* node) {
-    return NULL;  // placeholder
+    assert(node != NULL);
+    assert(node->token != NULL);
+
+    IR_Expression* expr = create_struct(IR_Expression);
+    expr->token = node->token;
+    switch (node->expr_type) {
+        case POSTFIX_PRIMARY:
+            return analyze_primary_expression(ctx, node->expr.primary_expr);
+        case POSTFIX_COMPOUND_LITERAL: {
+            IR_Type* type = analyze_type_name(ctx, node->expr.compound_literal.type_name);
+            if (type == NULL) return NULL;
+            if (type->type_kind == TYPE_FUNCTION) {
+                semantic_error(node->token, "Compound literal has function type");
+                return NULL;
+            }
+            if (type->type_kind != TYPE_ARRAY && !is_complete_type(type)) {
+                semantic_error(node->token, "Compound literal has incomplete type");
+                return NULL;
+            }
+            expr->expr_type = EXPR_COMPOUND_LITERAL;
+
+            AST_Initializer init_node = {.token = node->token, .init.inits = node->expr.compound_literal.initializer_list, .is_assignment_expr = false};
+            InitNode* tree = create_init_tree(type);
+            analyze_initializer(ctx, &init_node, &type, tree);
+            expr->expr.compound_literal.init_list = create_list(IR_Initializer*);
+            convert_init_tree(tree, false, expr->expr.compound_literal.init_list);
+
+            // TODO: declare_name does not handle unnamed objects yet
+            expr->expr.compound_literal.memory = declare_name(ctx, NULL, type, SYMBOL_VAR, NULL);
+            if (expr->expr.compound_literal.memory == NULL) return NULL;
+            expr->expr.compound_literal.type_name = expr->type = type;
+            expr->is_lvalue = true;
+            break;
+        }
+        case POSTFIX_ARRAY_ACCESS: {
+            IR_Expression* array = analyze_postfix_expression(ctx, node->expr.array_access.postfix_expr);
+            if (array == NULL) return NULL;
+            IR_Expression* index = analyze_expression(ctx, node->expr.array_access.index_expr);
+            if (index == NULL) return NULL;
+            if (is_integer_type(array->type) && (index->type->type_kind == TYPE_ARRAY || index->type->type_kind == TYPE_POINTER)) {
+                IR_Expression* tmp = array;
+                array = index;
+                index = tmp;
+            }
+
+            array = value_convert(array);
+            IR_Type* type = array->type;
+            if (type->type_kind != TYPE_POINTER) {
+                semantic_error(node->token, "Array access requires array or pointer type");
+                return NULL;
+            }
+            if (!check_pointer_arith(ctx, type, node->token))
+                return NULL;
+            IR_Type* element_type = type->type.pointer_type;
+            if (element_type->type_kind == TYPE_FUNCTION) {
+                semantic_error(node->token, "Subscript of pointer to function");
+                return NULL;
+            }
+            if (element_type->type_kind == TYPE_VOID)
+                semantic_warn(node->token, "Dereferencing 'void *' pointer");
+
+            index = value_convert(index);
+            if (!is_integer_type(index->type)) {
+                semantic_error(node->token, "Array index must be an integer type");
+                return NULL;
+            }
+            index = cast_to(index, create_size_type(node->token, true));
+
+            IR_Expression* ptr = create_struct(IR_Expression);
+            *ptr = (IR_Expression){
+                .token = node->token,
+                .expr_type = EXPR_BINARY,
+                .expr.binary = {.left = array, .op = SYMBOL_ADD, .right = index},
+                .type = create_pointer_type(node->token, element_type),
+                .is_lvalue = false,
+            };
+            expr->expr_type = EXPR_PREFIX;
+            expr->expr.prefix.expr = ptr;
+            expr->expr.prefix.op = SYMBOL_MUL;
+            expr->type = element_type;
+            expr->is_lvalue = true;
+            break;
+        }
+        case POSTFIX_FUNC_CALL: {
+            expr->expr_type = EXPR_CALL;
+            expr->expr.call.callee = analyze_postfix_expression(ctx, node->expr.func_call.postfix_expr);
+            if (expr->expr.call.callee == NULL) return NULL;
+            IR_Type* type = expr->expr.call.callee->type;
+            if (type->type_kind != TYPE_FUNCTION && (type->type_kind != TYPE_POINTER || type->type.pointer_type->type_kind != TYPE_FUNCTION)) {
+                semantic_error(node->token, "Callee is not a function or pointer to function");
+                return NULL;
+            }
+            IR_FuncProto* proto = type->type_kind == TYPE_FUNCTION ? type->type.func_type : type->type.pointer_type->type.func_type;
+            expr->expr.call.args = create_list(IR_Expression*);
+
+            ListNode* arg_n = node->expr.func_call.args->head;
+            ListNode* param_n = proto->params->head;
+            while (arg_n != NULL && param_n != NULL) {
+                AST_AssignmentExpression* arg = arg_n->data;
+                IR_Param* param = param_n->data;
+
+                IR_Expression* arg_expr = analyze_assignment_expression(ctx, arg);
+                if (arg_expr == NULL) return NULL;
+                arg_expr = convert_for_assignment(ctx, value_convert(arg_expr), param->type, arg->token);
+                if (arg_expr == NULL) return NULL;
+                append(expr->expr.call.args, arg_expr);
+
+                arg_n = arg_n->next;
+                param_n = param_n->next;
+            }
+            if (arg_n != NULL) {
+                if (!proto->is_variadic) {
+                    semantic_error(node->token, "Too many arguments in function call");
+                    return NULL;
+                } else {
+                    for (; arg_n != NULL; arg_n = arg_n->next) {
+                        IR_Expression* arg_expr = analyze_assignment_expression(ctx, arg_n->data);
+                        if (arg_expr == NULL) return NULL;
+                        arg_expr = value_convert(arg_expr);
+                        if (is_integer_type(arg_expr->type))
+                            arg_expr = cast_to(arg_expr, integer_promote(arg_expr->type));
+                        else if (arg_expr->type->type_kind == TYPE_FLOAT)
+                            arg_expr = cast_to(arg_expr, create_basic_type(arg_expr->token, TYPE_DOUBLE, DOUBLE_SIZE, DOUBLE_ALIGN));
+                        append(expr->expr.call.args, arg_expr);
+                    }
+                }
+            }
+            if (param_n != NULL) {
+                semantic_error(node->token, "Too few arguments in function call");
+                return NULL;
+            }
+
+            if (proto->return_type->type_kind != TYPE_VOID && !is_complete_type(proto->return_type)) {
+                semantic_error(node->token, "Calling function with incomplete return type");
+                return NULL;
+            }
+            expr->type = remove_qualifier(proto->return_type);
+            expr->is_lvalue = false;
+            break;
+        }
+        case POSTFIX_OP:
+            if (node->expr.postfix_op.op_type == POSTFIX_INCREMENT || node->expr.postfix_op.op_type == POSTFIX_DECREMENT) {
+                assert(node->expr.postfix_op.identifier == NULL);
+                IR_Expression* operand = analyze_postfix_expression(ctx, node->expr.postfix_op.postfix_expr);
+                if (operand == NULL) return NULL;
+                if (!is_scalar_type(operand->type)) {
+                    semantic_error(node->token, "Invalid operand type for increment or decrement");
+                    return NULL;
+                }
+                if (!check_modifiable_lvalue(ctx, operand, node->token))
+                    return NULL;
+                if (operand->type->type_kind == TYPE_POINTER && !check_pointer_arith(ctx, operand->type, node->token))
+                    return NULL;
+                expr->expr_type = EXPR_POSTFIX;
+                expr->expr.postfix.is_increment = node->expr.postfix_op.op_type == POSTFIX_INCREMENT;
+                expr->expr.postfix.expr = operand;
+                expr->type = remove_qualifier(operand->type);
+                expr->is_lvalue = false;
+            } else {
+                expr->expr_type = EXPR_MEMBER;
+                expr->expr.member.obj = analyze_postfix_expression(ctx, node->expr.postfix_op.postfix_expr);
+                if (expr->expr.member.obj == NULL) return NULL;
+                expr->is_lvalue = expr->expr.member.obj->is_lvalue;
+                if (node->expr.postfix_op.op_type == POSTFIX_MEMBER_ACCESS_PTR) {
+                    expr->expr.member.obj = value_convert(expr->expr.member.obj);
+                    if (expr->expr.member.obj->type->type_kind != TYPE_POINTER) {
+                        semantic_error(node->token, "Member access through pointer requires pointer type");
+                        return NULL;
+                    }
+                    IR_Expression* p = create_struct(IR_Expression);
+                    p->expr_type = EXPR_PREFIX;
+                    p->expr.prefix.op = SYMBOL_MUL;
+                    p->expr.prefix.expr = expr->expr.member.obj;
+                    p->type = p->expr.prefix.expr->type->type.pointer_type;
+                    p->is_lvalue = p->type->type_kind != TYPE_FUNCTION;
+                    p->token = node->token;
+                    expr->expr.member.obj = p;
+                    expr->is_lvalue = true;
+                }
+                if (expr->expr.member.obj->type->type_kind != TYPE_STRUCT && expr->expr.member.obj->type->type_kind != TYPE_UNION) {
+                    semantic_error(node->token, "Member access requires struct or union type");
+                    return NULL;
+                }
+                if (expr->expr.member.obj->type->type.struct_union_type->members == NULL) {
+                    semantic_error(node->token, "Member access requires complete struct or union type");
+                    return NULL;
+                }
+                if (expr->expr.member.obj->type->is_atomic)
+                    semantic_warn(node->token, "Accessing a member of an atomic struct or union");
+                string name = node->expr.postfix_op.identifier->value;
+                while (true) {
+                    ListNode* n = find_member(expr->expr.member.obj->type->type.struct_union_type->members, name);
+                    if (n == NULL) {
+                        semantic_error(node->token, string_splice("Member '%s' not found in struct/union", name));
+                        return NULL;
+                    }
+                    expr->expr.member.member = n->data;
+                    expr->type = add_qualifier(expr->expr.member.member->type, expr->expr.member.obj->type->is_const, expr->expr.member.obj->type->is_volatile, false);
+                    if (expr->expr.member.member->name == name)
+                        break;
+                    IR_Expression* anonymous = create_struct(IR_Expression);
+                    *anonymous = *expr;
+                    expr->expr.member.obj = anonymous;
+                }
+            }
+            break;
+        default: assert(false); return NULL;
+    }
+    return expr;
 }
 
 static IR_Expression* analyze_cast_expression(Semantic* ctx, AST_CastExpression* node);
@@ -425,7 +634,6 @@ static IR_Expression* analyze_binary_expression(Semantic* ctx, AST_BinaryExpress
     return expr;
 }
 
-static IR_Expression* analyze_expression(Semantic* ctx, list(AST_AssignmentExpression*) exprs);
 IR_Expression* analyze_conditional_expression(Semantic* ctx, AST_ConditionalExpression* node) {
     assert(node != NULL);
     assert(node->token != NULL);
