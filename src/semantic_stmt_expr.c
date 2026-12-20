@@ -5,6 +5,7 @@
 #define float_rank(t) (!is_floating_type(t) ? 0 : ((t->type_kind) == TYPE_FLOAT || (t->type_kind) == TYPE_FLOAT_COMPLEX ? 1 : ((t->type_kind) == TYPE_DOUBLE || (t->type_kind) == TYPE_DOUBLE_COMPLEX ? 2 : 3)))
 #define is_complex_type(t) ((t->type_kind) == TYPE_FLOAT_COMPLEX || (t->type_kind) == TYPE_DOUBLE_COMPLEX || (t->type_kind) == TYPE_LONG_DOUBLE_COMPLEX)
 #define is_imaginary_type(t) ((t->type_kind) == TYPE_FLOAT_IMAGINARY || (t->type_kind) == TYPE_DOUBLE_IMAGINARY || (t->type_kind) == TYPE_LONG_DOUBLE_IMAGINARY)
+#define is_bitfield(e) ((e)->expr_type == EXPR_MEMBER && (e)->expr.member.member->bitfield_size >= 0)
 
 static bool is_floating_type(IR_Type* type) {
     if (type->type_kind == TYPE_FLOAT) return true;
@@ -33,9 +34,11 @@ static bool is_unsigned_type(IR_Type* type) {
 static IR_Expression* cast_to(Semantic* ctx, IR_Expression* expr, IR_Type* type) {
     assert(expr != NULL);
     assert(type != NULL);
-    if (expr->type == type) return expr;
-    if (is_arithmetic_type(expr->type) && is_arithmetic_type(type) && expr->type->type_kind == type->type_kind && type->type_kind != TYPE_ENUM)
-        return expr;
+    if (!is_bitfield(expr)) {
+        if (expr->type == type) return expr;
+        if (is_arithmetic_type(expr->type) && is_arithmetic_type(type) && expr->type->type_kind == type->type_kind && type->type_kind != TYPE_ENUM)
+            return expr;
+    }
     if (is_integer_type(type) || type->type_kind == TYPE_FLOAT || type->type_kind == TYPE_DOUBLE || type->type_kind == TYPE_LONG_DOUBLE) {
         if (expr->expr_type == EXPR_CONSTANT_INT || expr->expr_type == EXPR_CONSTANT_FLOAT) {
             assert(is_arithmetic_type(expr->type));
@@ -684,7 +687,7 @@ static IR_Expression* analyze_unary_expression(Semantic* ctx, AST_UnaryExpressio
         expr->is_lvalue = false;
         expr->expr.prefix.op = op;
         if (op == SYMBOL_BITWISE_AND) {
-            if (operand->expr_type == EXPR_MEMBER && operand->expr.member.member->bitfield_size >= 0)
+            if (is_bitfield(operand))
                 semantic_error(node->token, "Cannot take address of bit-field");
             else if (operand->expr_type == EXPR_VAR && operand->expr.symbol->is_register)
                 semantic_error(node->token, "Cannot take address of register variable");
@@ -736,7 +739,7 @@ static IR_Expression* analyze_unary_expression(Semantic* ctx, AST_UnaryExpressio
         IR_Expression* operand = analyze_unary_expression(ctx, node->expr.prefix.unary_expr);
         if (operand == NULL) return NULL;
         if (node->expr.prefix.op == KEYWORD_SIZEOF) {
-            if (operand->expr_type == EXPR_MEMBER && operand->expr.member.member->bitfield_size >= 0) {
+            if (is_bitfield(operand)) {
                 semantic_error(node->token, "Invalid application of sizeof to a bit-field");
                 return NULL;
             }
@@ -968,7 +971,11 @@ IR_Expression* analyze_conditional_expression(Semantic* ctx, AST_ConditionalExpr
         IR_Type* true_base = true_type->type.pointer_type;
         IR_Type* false_base = false_type->type.pointer_type;
         // TODO: merge qualifiers of both pointed-to types
-        if (is_compatible_type(remove_qualifier(true_base), remove_qualifier(false_base)))
+        if (is_null_pointer_constant(false_expr))
+            expr->type = true_type;
+        else if (is_null_pointer_constant(true_expr))
+            expr->type = false_type;
+        else if (is_compatible_type(remove_qualifier(true_base), remove_qualifier(false_base)))
             expr->type = true_type;
         else if (true_base->type_kind == TYPE_VOID)
             expr->type = true_type;
