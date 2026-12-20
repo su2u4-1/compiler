@@ -360,8 +360,10 @@ static DeclSpecInfo* analyze_decl_specs(Semantic* ctx, list(AST_DeclSpec*) decl_
                     if (type_bits & 1024) semantic_error(type->token, "Duplicate '_Bool' type specifier");
                     else type_bits |= 1024;
                 } else if (type->spec.keyword_spec == KEYWORD_IMAGINARY) {
-                    if (type_bits & 2048) semantic_error(type->token, "Duplicate '_Imaginary' type specifier");
-                    else type_bits |= 2048;
+                    semantic_error(type->token, "Imaginary types are not supported");
+                    has_error = true;
+                    // if (type_bits & 2048) semantic_error(type->token, "Duplicate '_Imaginary' type specifier");
+                    // else type_bits |= 2048;
                 } else if (type->spec.keyword_spec == KEYWORD_COMPLEX) {
                     if (type_bits & 4096) semantic_error(type->token, "Duplicate '_Complex' type specifier");
                     else type_bits |= 4096;
