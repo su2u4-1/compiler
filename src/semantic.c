@@ -170,7 +170,7 @@ static void analyze_struct_union(Semantic* ctx, IR_StructUnion* struct_union, li
                     semantic_error(struct_decl->constant_expr->token, "Bitfield size must be a constant integer expression");
                 else if (v < 0)
                     semantic_error(struct_decl->constant_expr->token, "Bitfield size must be non-negative");
-                else if (v > (intmax_t)type_size(out_type) * 8)
+                else if (v > (out_type->type_kind == TYPE_BOOL ? 1 : (intmax_t)type_size(out_type) * 8))
                     semantic_error(struct_decl->constant_expr->token, "Bitfield size exceeds the size of the member type");
                 else if (v == 0 && t != NULL)
                     semantic_error(struct_decl->constant_expr->token, "Zero-width bitfield cannot have a name");
@@ -643,6 +643,7 @@ static IR_Type* analyze_array_suffix(Semantic* ctx, AST_DirectDeclarator* node, 
         IR_Expression* expr = analyze_assignment_expression(ctx, length_expr);
         if (expr == NULL) return NULL;
         intmax_t length = 0;
+        // TODO: VLA is not supported
         if (!eval_const_int(expr, &length)) {
             semantic_error(length_expr->token, "Array size is not an integer constant expression");
             return NULL;
@@ -661,6 +662,7 @@ static IR_Type* analyze_array_suffix(Semantic* ctx, AST_DirectDeclarator* node, 
     } else
         type_qualifiers = node->decl.incomplete_array.type_qualifiers;
 
+    // TODO: qualifiers and static inside [] are only allowed for parameters
     foreach (string, qual, type_qualifiers) {
         if (qual == KEYWORD_CONST) {
             if (type->is_const) semantic_warn(node->token, "Duplicate 'const' qualifier");
@@ -1199,11 +1201,15 @@ static IR_Decl* analyze_init_decl(Semantic* ctx, AST_InitDecl* node, DeclSpecInf
         decl->is_func_proto = true;
         decl->decl.func_proto = type->type.func_type;
     } else if (node->initializer != NULL) {
+        if (info->storage == KEYWORD_EXTERN && ctx->scope->kind != SCOPE_FILE)
+            semantic_error(id, "Block-scope extern variable cannot have an initializer");
         InitNode* tree = create_init_tree(symbol->type);
         analyze_initializer(ctx, node->initializer, &symbol->type, tree);
         decl->decl.initializer = create_list(IR_Initializer*);
         convert_init_tree(tree, false, decl->decl.initializer);
+        // TODO: initializers of static storage objects must be constant expressions
         symbol->is_defined = true;
+        symbol->is_tentative = false;
     }
     return decl;
 }
@@ -1291,7 +1297,6 @@ static IR_FuncDef* analyze_func_decl(Semantic* ctx, AST_FuncDecl* node) {
     func->body = analyze_compound_stmt(ctx, node->body, node->token, proto->scope);
     ctx->func = NULL;
 
-    // TODO: handle goto-statement and label-statement
     foreach (IR_Symbol*, label, func->labels) {
         if (!label->is_defined)
             semantic_error(label->token, "Label is used but not defined");
@@ -1335,9 +1340,29 @@ IR_TU* semantic_analyze(AST_TU* ast) {
 
     IR_TU* tu = create_struct(IR_TU);
     *tu = (IR_TU){.token = ast->token, .extern_decls = create_list(IR_ExternDecl*), .global_scope = create_scope(NULL, SCOPE_FILE), .static_vars = create_list(IR_Symbol*), .filename = ast->filename};
-    Semantic ctx = {.tu = tu, .func = NULL, .scope = tu->global_scope, .error_count = 0};
+    Semantic* ctx = create_struct(Semantic);
+    *ctx = (Semantic){.tu = tu, .func = NULL, .scope = tu->global_scope, .error_count = 0};
     foreach (AST_ExternDecl*, extern_decl, ast->extern_decls)
-        foreach (IR_ExternDecl*, decl, analyze_extern_decl(&ctx, extern_decl))
+        foreach (IR_ExternDecl*, decl, analyze_extern_decl(ctx, extern_decl))
             append(tu->extern_decls, decl);
+    foreach (IR_ExternDecl*, decl, tu->extern_decls) {
+        if (decl->is_func)
+            continue;
+        IR_Symbol* symbol = decl->decl.var_decl->symbol;
+        if (!symbol->is_tentative || is_complete_type(symbol->type))
+            continue;
+        if (symbol->type->type_kind == TYPE_ARRAY) {
+            semantic_warn(symbol->token, "Array is assumed to have one element");
+            IR_Type* type = create_struct(IR_Type);
+            *type = *symbol->type;
+            type->type.array.length = 1;
+            type->size = type_size(type->type.array.element_type);
+            symbol->type = type;
+        } else {
+            semantic_error(symbol->token, "Variable has incomplete type");
+            symbol->is_tentative = false;
+        }
+    }
+    // TODO: pass error_count to the caller
     return tu;
 }

@@ -49,6 +49,9 @@ IR_Symbol* find_symbol(IR_Scope* scope, string name, bool search_names, bool cur
 }
 
 IR_Symbol* declare_name(Semantic* ctx, Token* id, IR_Type* type, IR_SymbolKind kind, string storage) {
+    // TODO: set linkage, is_static_storage, is_register and is_tentative
+    // TODO: append to func->locals and tu->static_vars
+    // TODO: report block-scope static functions
     return NULL;  // placeholder
 }
 

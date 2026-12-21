@@ -1,5 +1,4 @@
 #include "semantic_internal.h"
-#include "target.h"
 
 #define integer_rank(t) ((t->type_kind) == TYPE_INT || (t->type_kind) == TYPE_U_INT ? 1 : ((t->type_kind) == TYPE_LONG || (t->type_kind) == TYPE_U_LONG ? 2 : 3))
 #define float_rank(t) (!is_floating_type(t) ? 0 : ((t->type_kind) == TYPE_FLOAT || (t->type_kind) == TYPE_FLOAT_COMPLEX ? 1 : ((t->type_kind) == TYPE_DOUBLE || (t->type_kind) == TYPE_DOUBLE_COMPLEX ? 2 : 3)))
@@ -159,6 +158,17 @@ static IR_Type* get_type_by_integer_literal(Integer* literal, Token* token) {
     }
 }
 
+static IR_Symbol* get_label(Semantic* ctx, Token* id) {
+    assert(ctx->func != NULL);
+    foreach (IR_Symbol*, label, ctx->func->labels) {
+        if (label->name == id->value)
+            return label;
+    }
+    IR_Symbol* symbol = create_symbol(id, id->value, NULL, SYMBOL_LABEL);
+    append(ctx->func->labels, symbol);
+    return symbol;
+}
+
 static IR_Expression* analyze_expression(Semantic* ctx, list(AST_AssignmentExpression*) exprs);
 static IR_Expression* analyze_primary_expression(Semantic* ctx, AST_PrimaryExpression* node) {
     assert(node != NULL);
@@ -171,6 +181,17 @@ static IR_Expression* analyze_primary_expression(Semantic* ctx, AST_PrimaryExpre
         case PRIMARY_IDENTIFIER:
             expr->expr.symbol = find_symbol(ctx->scope, node->primary.identifier->value, true, false);
             if (expr->expr.symbol == NULL) {
+                if (ctx->func != NULL && strcmp(node->primary.identifier->value, "__func__") == 0) {
+                    uintmax_t len = strlen(ctx->func->proto->name) + 1;
+                    IR_Type* char_type = create_basic_type(node->token, TYPE_CHAR, CHAR_SIZE, CHAR_ALIGN);
+                    char_type->is_const = true;
+                    expr->expr_type = EXPR_STRING;
+                    expr->expr.string_literal = (StringLiteral){.data = ctx->func->proto->name, .length = len - 1};
+                    expr->type = create_struct(IR_Type);
+                    *expr->type = (IR_Type){.token = node->token, .type.array = {.element_type = char_type, .length = len}, .type_kind = TYPE_ARRAY, .size = len * CHAR_SIZE, .align = CHAR_ALIGN};
+                    expr->is_lvalue = true;
+                    return expr;
+                }
                 semantic_error(node->token, string_splice("Undeclared identifier '%s'", node->primary.identifier->value));
                 return NULL;
             }
@@ -401,6 +422,10 @@ static IR_Expression* analyze_postfix_func_call(Semantic* ctx, Token* token, AST
                 IR_Expression* arg_expr = analyze_assignment_expression(ctx, arg_n->data);
                 if (arg_expr == NULL) return NULL;
                 arg_expr = value_convert(ctx, arg_expr);
+                if (arg_expr->type->type_kind == TYPE_VOID) {
+                    semantic_error(arg_expr->token, "Void expression passed as argument");
+                    return NULL;
+                }
                 if (is_integer_type(arg_expr->type))
                     arg_expr = cast_to(ctx, arg_expr, integer_promote(arg_expr->type));
                 else if (arg_expr->type->type_kind == TYPE_FLOAT)
@@ -548,9 +573,12 @@ static IR_Expression* analyze_unary_expression(Semantic* ctx, AST_UnaryExpressio
         expr->is_lvalue = false;
         expr->expr.prefix.op = op;
         if (op == SYMBOL_BITWISE_AND) {
+            IR_Expression* base = operand;
+            while (base->expr_type == EXPR_MEMBER)
+                base = base->expr.member.obj;
             if (is_bitfield(operand))
                 semantic_error(node->token, "Cannot take address of bit-field");
-            else if (operand->expr_type == EXPR_VAR && operand->expr.symbol->is_register)
+            else if (base->expr_type == EXPR_VAR && base->expr.symbol->is_register)
                 semantic_error(node->token, "Cannot take address of register variable");
             else if (!operand->is_lvalue && operand->type->type_kind != TYPE_FUNCTION)
                 semantic_error(node->token, "Cannot take address of rvalue");
@@ -711,9 +739,11 @@ static IR_Expression* analyze_binary_expression(Semantic* ctx, AST_BinaryExpress
             right = cast_to(ctx, right, left->type);
         else if ((op == SYMBOL_EQ || op == SYMBOL_NE) && is_null_pointer_constant(left) && right_is_ptr)
             left = cast_to(ctx, left, right->type);
-        else if ((left_is_ptr && is_integer_type(right->type)) || (is_integer_type(left->type) && right_is_ptr))
+        else if ((left_is_ptr && is_integer_type(right->type)) || (is_integer_type(left->type) && right_is_ptr)) {
             semantic_warn(node->token, "Comparison between pointer and integer");
-        else {
+            if (left_is_ptr) right = cast_to(ctx, right, left->type);
+            else left = cast_to(ctx, left, right->type);
+        } else {
             semantic_error(node->token, "Invalid operands for relational operator");
             return NULL;
         }
@@ -969,7 +999,10 @@ static IR_Statement* analyze_label_stmt(Semantic* ctx, AST_LabeledStatement* nod
     switch (node->label_type) {
         case LABEL_IDENTIFIER:
             stmt->stmt_type = IR_STMT_ID_LABEL;
-            stmt->stmt.id_label.symbol = declare_name(ctx, node->label.identifier, NULL, SYMBOL_LABEL, NULL);
+            stmt->stmt.id_label.symbol = get_label(ctx, node->label.identifier);
+            if (stmt->stmt.id_label.symbol->is_defined)
+                semantic_error(node->label.identifier, "Duplicate label");
+            stmt->stmt.id_label.symbol->is_defined = true;
             child = &stmt->stmt.id_label.stmt;
             break;
         case LABEL_CASE:
@@ -981,6 +1014,10 @@ static IR_Statement* analyze_label_stmt(Semantic* ctx, AST_LabeledStatement* nod
             IR_Expression* expr = analyze_conditional_expression(ctx, node->label.case_stmt);
             if (expr == NULL)
                 break;
+            if (!is_integer_type(expr->type)) {
+                semantic_error(expr->token, "Case label must have integer type");
+                break;
+            }
             if (ctx->switch_stmt->stmt.switch_stmt.cond_expr != NULL)
                 expr = cast_to(ctx, value_convert(ctx, expr), ctx->switch_stmt->stmt.switch_stmt.cond_expr->type);
             if (!eval_const_int(expr, &stmt->stmt.case_label.value)) {
@@ -1201,8 +1238,7 @@ static IR_Statement* analyze_jump_stmt(Semantic* ctx, AST_JumpStatement* node) {
     switch (node->jump_type) {
         case JUMP_GOTO:
             stmt->stmt_type = IR_STMT_GOTO;
-            stmt->stmt.goto_label = NULL;
-            assert(ctx->func != NULL);
+            stmt->stmt.goto_label = get_label(ctx, node->jump.identifier);
             break;
         case JUMP_CONTINUE:
             stmt->stmt_type = IR_STMT_CONTINUE;
