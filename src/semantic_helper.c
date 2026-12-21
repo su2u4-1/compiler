@@ -1,5 +1,16 @@
 #include "semantic_internal.h"
 
+bool is_unsigned_type(IR_Type* type) {
+    if (type->type_kind == TYPE_U_CHAR) return true;
+    if (type->type_kind == TYPE_U_SHORT) return true;
+    if (type->type_kind == TYPE_U_INT) return true;
+    if (type->type_kind == TYPE_U_LONG) return true;
+    if (type->type_kind == TYPE_U_LONG_LONG) return true;
+    if (type->type_kind == TYPE_BOOL) return true;
+    if (type->type_kind == TYPE_CHAR && !CHAR_IS_SIGNED) return true;
+    return false;
+}
+
 void report_error(Semantic* ctx, Token* token, char* msg, bool is_warning) {
     if (is_warning)
         fprintf(stderr, "[Semantic warning] at %s:%zu:%zu: %s\n", token->filename, token->line, token->column, msg);
@@ -41,8 +52,103 @@ IR_Symbol* declare_name(Semantic* ctx, Token* id, IR_Type* type, IR_SymbolKind k
     return NULL;  // placeholder
 }
 
+static bool eval_integer(IR_Expression* expr, Integer* out) {
+    assert(expr != NULL);
+    assert(out != NULL);
+    Integer value;
+
+    switch (expr->expr_type) {
+        case EXPR_VAR:
+            if (expr->expr.symbol->kind == SYMBOL_ENUM_CONST) {
+                TVStatus status;
+                value = intmax_to_integer(expr->expr.symbol->enum_value, INT_SIZE * 8, &status);
+                if (status != TV_OK) return false;
+                break;
+            } else return false;
+        case EXPR_CONSTANT_INT:
+            value = expr->expr.int_value;
+            break;
+        case EXPR_PREFIX:
+            if (expr->expr.prefix.op == SYMBOL_SUB || expr->expr.prefix.op == SYMBOL_BITWISE_NOT || expr->expr.prefix.op == SYMBOL_LOGICAL_NOT) {
+                if (!eval_integer(expr->expr.prefix.expr, &value)) return false;
+                TVStatus status = TV_OK;
+                if (expr->expr.prefix.op == SYMBOL_SUB)
+                    value = integer_neg(value, &status);
+                else if (expr->expr.prefix.op == SYMBOL_BITWISE_NOT)
+                    value = integer_not(value);
+                else
+                    value = intmax_to_integer(integer_is_zero(value) ? 1 : 0, INT_SIZE * 8, NULL);
+                if (status != TV_OK) return false;
+                break;
+            } else return false;
+        case EXPR_BINARY: {
+            Integer left, right;
+            if (!eval_integer(expr->expr.binary.left, &left)) return false;
+            if (!eval_integer(expr->expr.binary.right, &right)) return false;
+            TVStatus status = TV_OK;
+            if (expr->expr.binary.op == SYMBOL_ADD) value = integer_add(left, right, &status);
+            else if (expr->expr.binary.op == SYMBOL_SUB) value = integer_sub(left, right, &status);
+            else if (expr->expr.binary.op == SYMBOL_MUL) value = integer_mul(left, right, &status);
+            else if (expr->expr.binary.op == SYMBOL_DIV) value = integer_div(left, right, &status);
+            else if (expr->expr.binary.op == SYMBOL_MOD) value = integer_mod(left, right, &status);
+            else if (expr->expr.binary.op == SYMBOL_L_SHIFT) value = integer_shl(left, right, &status);
+            else if (expr->expr.binary.op == SYMBOL_R_SHIFT) value = integer_shr(left, right, &status);
+            else if (expr->expr.binary.op == SYMBOL_LT || expr->expr.binary.op == SYMBOL_GT || expr->expr.binary.op == SYMBOL_LE || expr->expr.binary.op == SYMBOL_GE || expr->expr.binary.op == SYMBOL_EQ || expr->expr.binary.op == SYMBOL_NE) {
+                TVCompare com = integer_cmp(left, right);
+                if (com == TV_UNORDERED) return false;
+                if (expr->expr.binary.op == SYMBOL_LT) value = intmax_to_integer(com == TV_LESS ? 1 : 0, INT_SIZE * 8, NULL);
+                else if (expr->expr.binary.op == SYMBOL_GT) value = intmax_to_integer(com == TV_GREATER ? 1 : 0, INT_SIZE * 8, NULL);
+                else if (expr->expr.binary.op == SYMBOL_LE) value = intmax_to_integer(com != TV_GREATER ? 1 : 0, INT_SIZE * 8, NULL);
+                else if (expr->expr.binary.op == SYMBOL_GE) value = intmax_to_integer(com != TV_LESS ? 1 : 0, INT_SIZE * 8, NULL);
+                else if (expr->expr.binary.op == SYMBOL_EQ) value = intmax_to_integer(com == TV_EQUAL ? 1 : 0, INT_SIZE * 8, NULL);
+                else value = intmax_to_integer(com != TV_EQUAL ? 1 : 0, INT_SIZE * 8, NULL);
+            } else if (expr->expr.binary.op == SYMBOL_BITWISE_AND) value = integer_and(left, right);
+            else if (expr->expr.binary.op == SYMBOL_XOR) value = integer_xor(left, right);
+            else if (expr->expr.binary.op == SYMBOL_BITWISE_OR) value = integer_or(left, right);
+            else if (expr->expr.binary.op == SYMBOL_LOGICAL_AND) value = intmax_to_integer(integer_is_zero(left) || integer_is_zero(right) ? 0 : 1, INT_SIZE * 8, NULL);
+            else if (expr->expr.binary.op == SYMBOL_LOGICAL_OR) value = intmax_to_integer(integer_is_zero(left) && integer_is_zero(right) ? 0 : 1, INT_SIZE * 8, NULL);
+            else return false;
+            if (status != TV_OK) return false;
+            break;
+        }
+        case EXPR_CONDITIONAL: {
+            Integer cond, true_val, false_val;
+            if (!eval_integer(expr->expr.conditional.cond_expr, &cond)) return false;
+            if (!eval_integer(expr->expr.conditional.true_expr, &true_val)) return false;
+            if (!eval_integer(expr->expr.conditional.false_expr, &false_val)) return false;
+            value = integer_is_zero(cond) ? false_val : true_val;
+            break;
+        }
+        case EXPR_CAST:
+            if (!is_integer_type(expr->type)) return false;
+            if (!eval_integer(expr->expr.cast, &value)) return false;
+            if (expr->type->type_kind == TYPE_BOOL)
+                value = uintmax_to_integer(integer_is_zero(value) ? 0 : 1, BOOL_SIZE * 8, NULL);
+            else
+                value = integer_cast(value, (uint8_t)expr->type->size * 8, is_unsigned_type(expr->type));
+            break;
+        case EXPR_STRING:
+        case EXPR_MEMBER:
+        case EXPR_POSTFIX:
+        case EXPR_CONSTANT_FLOAT:
+        case EXPR_ASSIGN:
+        case EXPR_COMMA:
+        case EXPR_CALL:
+        case EXPR_COMPOUND_LITERAL: return false;
+        default: assert(false);
+    }
+
+    *out = value;
+    return true;
+}
+
 bool eval_const_int(IR_Expression* expr, intmax_t* out) {
-    return false;  // placeholder
+    assert(out != NULL);
+    Integer value;
+    if (!eval_integer(expr, &value)) return false;
+    TVStatus status;
+    *out = integer_to_intmax(value, &status);
+    return status == TV_OK;
 }
 
 bool is_complete_type(IR_Type* type) {
@@ -100,9 +206,10 @@ IR_Type* add_qualifier(IR_Type* type, bool is_const, bool is_volatile, bool is_r
 }
 
 bool is_null_pointer_constant(IR_Expression* expr) {
-    intmax_t value;
-    if (is_integer_type(expr->type))
-        return eval_const_int(expr, &value) && value == 0;
+    if (is_integer_type(expr->type)) {
+        Integer value;
+        return eval_integer(expr, &value) && integer_is_zero(value);
+    }
     if (expr->expr_type == EXPR_CAST && expr->type->type_kind == TYPE_POINTER) {
         IR_Type* base = expr->type->type.pointer_type;
         if (base->type_kind == TYPE_VOID && !base->is_const && !base->is_volatile && !base->is_restrict && !base->is_atomic)

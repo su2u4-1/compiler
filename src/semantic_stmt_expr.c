@@ -20,17 +20,6 @@ static bool is_floating_type(IR_Type* type) {
     return false;
 }
 
-static bool is_unsigned_type(IR_Type* type) {
-    if (type->type_kind == TYPE_U_CHAR) return true;
-    if (type->type_kind == TYPE_U_SHORT) return true;
-    if (type->type_kind == TYPE_U_INT) return true;
-    if (type->type_kind == TYPE_U_LONG) return true;
-    if (type->type_kind == TYPE_U_LONG_LONG) return true;
-    if (type->type_kind == TYPE_BOOL) return true;
-    if (type->type_kind == TYPE_CHAR && !CHAR_IS_SIGNED) return true;
-    return false;
-}
-
 static IR_Expression* cast_to(Semantic* ctx, IR_Expression* expr, IR_Type* type) {
     assert(expr != NULL);
     assert(type != NULL);

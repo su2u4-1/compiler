@@ -43,6 +43,7 @@ struct InitNode {
 
 // helper
 
+bool is_unsigned_type(IR_Type* type);
 void report_error(Semantic* ctx, Token* token, char* msg, bool is_warning);
 IR_Scope* create_scope(IR_Scope* parent, IR_ScopeKind kind);
 IR_Symbol* create_symbol(Token* token, string name, IR_Type* type, IR_SymbolKind kind);
