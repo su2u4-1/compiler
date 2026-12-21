@@ -12,6 +12,7 @@
 #define align_up(v, a) (((v) + (a) - 1) / (a) * (a))
 #define is_arithmetic_type(type) (is_integer_type(type) || is_floating_type(type))
 #define is_scalar_type(type) (is_arithmetic_type(type) || (type)->type_kind == TYPE_POINTER)
+#define is_bitfield(e) ((e)->expr_type == EXPR_MEMBER && (e)->expr.member.member->bitfield_size >= 0)
 
 typedef struct {
     IR_Type* type;
@@ -51,11 +52,17 @@ IR_Symbol* find_symbol(IR_Scope* scope, string name, bool search_names, bool cur
 IR_Symbol* declare_name(Semantic* ctx, Token* id, IR_Type* type, IR_SymbolKind kind, string storage);
 bool eval_const_int(IR_Expression* expr, intmax_t* out);
 bool is_complete_type(IR_Type* type);
-IR_Expression* convert_for_assignment(Semantic* ctx, IR_Expression* expr, IR_Type* target_type, Token* token);
 bool is_integer_type(IR_Type* type);
+bool is_floating_type(IR_Type* type);
 IR_Type* create_basic_type(Token* token, IR_TypeKind kind, uintmax_t size, uintmax_t align);
+IR_Type* create_pointer_type(Token* token, IR_Type* base);
 IR_Type* add_qualifier(IR_Type* type, bool is_const, bool is_volatile, bool is_restrict);
+IR_Type* remove_qualifier(IR_Type* type);
 bool is_null_pointer_constant(IR_Expression* expr);
+bool is_compatible_type(IR_Type* a, IR_Type* b);
+IR_Expression* cast_to(Semantic* ctx, IR_Expression* expr, IR_Type* type);
+IR_Expression* value_convert(Semantic* ctx, IR_Expression* expr);
+IR_Expression* convert_for_assignment(Semantic* ctx, IR_Expression* expr, IR_Type* target_type, Token* token);
 ListNode* find_member(list(IR_StructUnionDecl*) members, string name);
 IR_StructUnionDecl* find_duplicate_member(list(IR_StructUnionDecl*) outer, list(IR_StructUnionDecl*) inner);
 void convert_init_tree(InitNode* tree, bool has_base, list(IR_Initializer*) result);

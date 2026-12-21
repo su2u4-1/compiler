@@ -78,12 +78,21 @@ static bool eval_integer(IR_Expression* expr, Integer* out) {
                     value = integer_not(value);
                 else
                     value = intmax_to_integer(integer_is_zero(value) ? 1 : 0, INT_SIZE * 8, NULL);
+                // TODO: overflow should be a warning and keep the wrapped value like gcc and clang
                 if (status != TV_OK) return false;
                 break;
             } else return false;
         case EXPR_BINARY: {
             Integer left, right;
             if (!eval_integer(expr->expr.binary.left, &left)) return false;
+            if (expr->expr.binary.op == SYMBOL_LOGICAL_AND && integer_is_zero(left)) {
+                value = intmax_to_integer(0, INT_SIZE * 8, NULL);
+                break;
+            }
+            if (expr->expr.binary.op == SYMBOL_LOGICAL_OR && !integer_is_zero(left)) {
+                value = intmax_to_integer(1, INT_SIZE * 8, NULL);
+                break;
+            }
             if (!eval_integer(expr->expr.binary.right, &right)) return false;
             TVStatus status = TV_OK;
             if (expr->expr.binary.op == SYMBOL_ADD) value = integer_add(left, right, &status);
@@ -108,15 +117,14 @@ static bool eval_integer(IR_Expression* expr, Integer* out) {
             else if (expr->expr.binary.op == SYMBOL_LOGICAL_AND) value = intmax_to_integer(integer_is_zero(left) || integer_is_zero(right) ? 0 : 1, INT_SIZE * 8, NULL);
             else if (expr->expr.binary.op == SYMBOL_LOGICAL_OR) value = intmax_to_integer(integer_is_zero(left) && integer_is_zero(right) ? 0 : 1, INT_SIZE * 8, NULL);
             else return false;
+            // TODO: overflow should be a warning and keep the wrapped value like gcc and clang
             if (status != TV_OK) return false;
             break;
         }
         case EXPR_CONDITIONAL: {
-            Integer cond, true_val, false_val;
+            Integer cond;
             if (!eval_integer(expr->expr.conditional.cond_expr, &cond)) return false;
-            if (!eval_integer(expr->expr.conditional.true_expr, &true_val)) return false;
-            if (!eval_integer(expr->expr.conditional.false_expr, &false_val)) return false;
-            value = integer_is_zero(cond) ? false_val : true_val;
+            if (!eval_integer(integer_is_zero(cond) ? expr->expr.conditional.false_expr : expr->expr.conditional.true_expr, &value)) return false;
             break;
         }
         case EXPR_CAST:
@@ -164,10 +172,6 @@ bool is_complete_type(IR_Type* type) {
         return true;
 }
 
-IR_Expression* convert_for_assignment(Semantic* ctx, IR_Expression* expr, IR_Type* target_type, Token* token) {
-    return NULL;  // placeholder
-}
-
 bool is_integer_type(IR_Type* type) {
     if (type->type_kind == TYPE_BOOL) return true;
     if (type->type_kind == TYPE_CHAR) return true;
@@ -183,6 +187,166 @@ bool is_integer_type(IR_Type* type) {
     if (type->type_kind == TYPE_U_LONG_LONG) return true;
     if (type->type_kind == TYPE_ENUM) return true;
     return false;
+}
+
+bool is_floating_type(IR_Type* type) {
+    if (type->type_kind == TYPE_FLOAT) return true;
+    if (type->type_kind == TYPE_DOUBLE) return true;
+    if (type->type_kind == TYPE_LONG_DOUBLE) return true;
+    if (type->type_kind == TYPE_FLOAT_COMPLEX) return true;
+    if (type->type_kind == TYPE_DOUBLE_COMPLEX) return true;
+    if (type->type_kind == TYPE_LONG_DOUBLE_COMPLEX) return true;
+    if (type->type_kind == TYPE_FLOAT_IMAGINARY) return true;
+    if (type->type_kind == TYPE_DOUBLE_IMAGINARY) return true;
+    if (type->type_kind == TYPE_LONG_DOUBLE_IMAGINARY) return true;
+    return false;
+}
+
+IR_Type* create_pointer_type(Token* token, IR_Type* base) {
+    IR_Type* type = create_struct(IR_Type);
+    *type = (IR_Type){.token = token, .type.pointer_type = base, .type_kind = TYPE_POINTER, .size = POINTER_SIZE, .align = POINTER_ALIGN};
+    return type;
+}
+
+IR_Type* remove_qualifier(IR_Type* type) {
+    if (!type->is_const && !type->is_volatile && !type->is_restrict && !type->is_atomic)
+        return type;
+    IR_Type* result = create_struct(IR_Type);
+    *result = *type;
+    result->is_const = false;
+    result->is_volatile = false;
+    result->is_restrict = false;
+    result->is_atomic = false;
+    return result;
+}
+
+bool is_compatible_type(IR_Type* a, IR_Type* b) {
+    assert(a != NULL && b != NULL);
+    if (a == b)
+        return true;
+    if (a->is_atomic != b->is_atomic || a->is_const != b->is_const || a->is_volatile != b->is_volatile || a->is_restrict != b->is_restrict)
+        return false;
+    if ((a->type_kind == TYPE_ENUM && b->type_kind == TYPE_INT) || (a->type_kind == TYPE_INT && b->type_kind == TYPE_ENUM))
+        return true;
+    if (a->type_kind != b->type_kind)
+        return false;
+    // cast to int to silence clang warning
+    switch ((int)a->type_kind) {
+        case TYPE_POINTER:
+            return is_compatible_type(a->type.pointer_type, b->type.pointer_type);
+        case TYPE_ARRAY:
+            return (a->type.array.length == 0 || b->type.array.length == 0 || a->type.array.length == b->type.array.length) && is_compatible_type(a->type.array.element_type, b->type.array.element_type);
+        case TYPE_STRUCT:
+        case TYPE_UNION:
+            return a->type.struct_union_type == b->type.struct_union_type;
+        case TYPE_ENUM:
+            return a->type.enum_type == b->type.enum_type;
+        case TYPE_FUNCTION: {
+            if (a->type.func_type->is_variadic != b->type.func_type->is_variadic) return false;
+            if (!is_compatible_type(a->type.func_type->return_type, b->type.func_type->return_type)) return false;
+            assert(a->type.func_type->params != NULL && b->type.func_type->params != NULL);
+            ListNode* param_a = a->type.func_type->params->head;
+            ListNode* param_b = b->type.func_type->params->head;
+            while (param_a != NULL && param_b != NULL) {
+                IR_Param* pa = (IR_Param*)param_a->data;
+                IR_Param* pb = (IR_Param*)param_b->data;
+                if (!is_compatible_type(remove_qualifier(pa->type), remove_qualifier(pb->type)))
+                    return false;
+                param_a = param_a->next;
+                param_b = param_b->next;
+            }
+            if (param_a != NULL || param_b != NULL)
+                return false;
+            __attribute__((fallthrough));
+        }
+        default: return true;
+    }
+}
+
+IR_Expression* cast_to(Semantic* ctx, IR_Expression* expr, IR_Type* type) {
+    assert(expr != NULL);
+    assert(type != NULL);
+    if (!is_bitfield(expr)) {
+        if (expr->type == type) return expr;
+        if (is_arithmetic_type(expr->type) && is_arithmetic_type(type) && expr->type->type_kind == type->type_kind && type->type_kind != TYPE_ENUM)
+            return expr;
+    }
+    if (is_integer_type(type) || type->type_kind == TYPE_FLOAT || type->type_kind == TYPE_DOUBLE || type->type_kind == TYPE_LONG_DOUBLE) {
+        if (expr->expr_type == EXPR_CONSTANT_INT || expr->expr_type == EXPR_CONSTANT_FLOAT) {
+            assert(is_arithmetic_type(expr->type));
+            uint8_t bits = type->type_kind == TYPE_LONG_DOUBLE ? LONG_DOUBLE_BITS : (uint8_t)type->size * 8;
+            if (type->type_kind == TYPE_BOOL) {
+                bool is_zero = expr->expr_type == EXPR_CONSTANT_INT ? integer_is_zero(expr->expr.int_value) : float_is_zero(expr->expr.float_value);
+                expr->expr_type = EXPR_CONSTANT_INT;
+                expr->expr.int_value = uintmax_to_integer(is_zero ? 0 : 1, BOOL_SIZE * 8, NULL);
+            } else if (is_integer_type(expr->type) && is_integer_type(type))
+                expr->expr.int_value = integer_cast(expr->expr.int_value, bits, is_unsigned_type(type));
+            else if (is_floating_type(expr->type) && is_floating_type(type))
+                expr->expr.float_value = float_cast(expr->expr.float_value, bits);
+            else if (is_integer_type(expr->type) && is_floating_type(type)) {
+                expr->expr.float_value = integer_to_float(expr->expr.int_value, bits);
+                expr->expr_type = EXPR_CONSTANT_FLOAT;
+            } else if (is_floating_type(expr->type) && is_integer_type(type)) {
+                TVStatus status;
+                expr->expr.int_value = float_to_integer(expr->expr.float_value, bits, is_unsigned_type(type), &status);
+                if (status == TV_FLOAT_OUT_OF_RANGE)
+                    semantic_warn(expr->token, "Floating-point value out of range for target integer type");
+                expr->expr_type = EXPR_CONSTANT_INT;
+            } else assert(false);
+            expr->type = type;
+            return expr;
+        }
+    }
+    IR_Expression* cast_expr = create_struct(IR_Expression);
+    cast_expr->token = expr->token;
+    cast_expr->type = type;
+    cast_expr->expr_type = EXPR_CAST;
+    cast_expr->expr.cast = expr;
+    return cast_expr;
+}
+
+IR_Expression* value_convert(Semantic* ctx, IR_Expression* expr) {
+    assert(expr != NULL);
+    if (expr->type->type_kind == TYPE_ARRAY)
+        return cast_to(ctx, expr, create_pointer_type(expr->token, expr->type->type.array.element_type));
+    if (expr->type->type_kind == TYPE_FUNCTION)
+        return cast_to(ctx, expr, create_pointer_type(expr->token, expr->type));
+    expr->type = remove_qualifier(expr->type);
+    expr->is_lvalue = false;
+    return expr;
+}
+
+IR_Expression* convert_for_assignment(Semantic* ctx, IR_Expression* expr, IR_Type* target_type, Token* token) {
+    assert(expr != NULL);
+    assert(target_type != NULL);
+    assert(token != NULL);
+
+    expr = value_convert(ctx, expr);
+    target_type = remove_qualifier(target_type);
+    IR_Type *a = target_type, *b = expr->type;
+    if (is_arithmetic_type(a) && is_arithmetic_type(b))
+        ;
+    else if (a->type_kind == TYPE_BOOL && b->type_kind == TYPE_POINTER)
+        ;
+    else if ((a->type_kind == TYPE_STRUCT || a->type_kind == TYPE_UNION) && is_compatible_type(a, b))
+        return expr;
+    else if (a->type_kind == TYPE_POINTER && is_null_pointer_constant(expr))
+        ;
+    else if (a->type_kind == TYPE_POINTER && b->type_kind == TYPE_POINTER) {
+        IR_Type* a_base = a->type.pointer_type;
+        IR_Type* b_base = b->type.pointer_type;
+        if (a_base->type_kind != TYPE_VOID && b_base->type_kind != TYPE_VOID && !is_compatible_type(remove_qualifier(a_base), remove_qualifier(b_base)))
+            semantic_warn(token, "Incompatible pointer types in assignment");
+        else if ((b_base->is_const && !a_base->is_const) || (b_base->is_volatile && !a_base->is_volatile) || (b_base->is_restrict && !a_base->is_restrict))
+            semantic_warn(token, "Assignment discards qualifiers from pointer target type");
+    } else if ((a->type_kind == TYPE_POINTER && is_integer_type(b)) || (is_integer_type(a) && b->type_kind == TYPE_POINTER))
+        semantic_warn(token, "Pointer/integer type mismatch in assignment");
+    else {
+        semantic_error(token, "Incompatible types in assignment");
+        return NULL;
+    }
+
+    return cast_to(ctx, expr, target_type);
 }
 
 IR_Type* create_basic_type(Token* token, IR_TypeKind kind, uintmax_t size, uintmax_t align) {
