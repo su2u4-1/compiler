@@ -360,6 +360,7 @@ static DeclSpecInfo* analyze_decl_specs(Semantic* ctx, list(AST_DeclSpec*) decl_
                     if (type_bits & 1024) semantic_error(type->token, "Duplicate '_Bool' type specifier");
                     else type_bits |= 1024;
                 } else if (type->spec.keyword_spec == KEYWORD_IMAGINARY) {
+                    // TODO: support imaginary types
                     semantic_error(type->token, "Imaginary types are not supported");
                     has_error = true;
                     // if (type_bits & 2048) semantic_error(type->token, "Duplicate '_Imaginary' type specifier");
@@ -663,7 +664,7 @@ static IR_Type* analyze_array_suffix(Semantic* ctx, AST_DirectDeclarator* node, 
     } else
         type_qualifiers = node->decl.incomplete_array.type_qualifiers;
 
-    // TODO: qualifiers and static inside [] are only allowed for parameters
+    // TODO: qualifiers and static inside [] are only allowed for parameters, and abstract declarator only allows a bare [*]
     foreach (string, qual, type_qualifiers) {
         if (qual == KEYWORD_CONST) {
             if (type->is_const) semantic_warn(node->token, "Duplicate 'const' qualifier");
@@ -702,6 +703,7 @@ static IR_Type* analyze_func_suffix(Semantic* ctx, AST_DirectDeclarator* node, I
     IR_FuncProto* proto = create_struct(IR_FuncProto);
     *proto = (IR_FuncProto){.token = node->token, .params = create_list(IR_Param*), .return_type = base, .is_variadic = node->decl.func.is_variadic, .scope = create_scope(ctx->scope, SCOPE_PROTO)};
     bool is_only_param = node->decl.func.param_decls->head != NULL && node->decl.func.param_decls->head->next == NULL && !proto->is_variadic;
+    // TODO: `int f()` without prototype
 
     ctx->scope = proto->scope;
     foreach (AST_ParamDecl*, param, node->decl.func.param_decls) {

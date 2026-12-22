@@ -323,6 +323,7 @@ static IR_Expression* analyze_postfix_compound_literal(Semantic* ctx, Token* tok
     expr->expr.compound_literal.init_list = create_list(IR_Initializer*);
     convert_init_tree(tree, false, expr->expr.compound_literal.init_list);
 
+    // TODO: check that compound literal initializers are constant
     expr->expr.compound_literal.memory = declare_name(ctx, NULL, type, SYMBOL_VAR, NULL);
     if (expr->expr.compound_literal.memory == NULL) return NULL;
     expr->expr.compound_literal.memory->token = token;

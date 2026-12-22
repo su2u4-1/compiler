@@ -744,6 +744,8 @@ static void add_predefined(ppContext* ctx, string name, ppTokenType type, string
 
 #include <time.h>
 static void add_predefined_macros(ppContext* ctx) {
+// TODO: define DEFAULT_DEFINES
+// TODO: __STDC__, __STDC_VERSION__, __STDC_HOSTED__
 // add_predefined(ctx, P_STDC_, PP_NUMBER, create_string("1", 1));
 // add_predefined(ctx, P_STDC_VERSION_, PP_NUMBER, create_string("201112L", 7));
 // add_predefined(ctx, P_STDC_HOSTED_, PP_NUMBER, create_string("1", 1));
@@ -998,7 +1000,7 @@ static void handle_directive(ppContext* ctx) {
             return;
         handle_include(ctx, name);
     } else if (directive->value == P_LINE) {
-        // skip, not currently supported
+        // TODO: #line
         return;
     } else if (directive->value == P_ERROR) {
         string msg = "Encountered #error directive";
@@ -1014,7 +1016,7 @@ static void handle_directive(ppContext* ctx) {
         preprocessor_error(msg, directive->line, directive->column);
         return;
     } else if (directive->value == P_PRAGMA) {
-        // skip, not currently supported
+        // TODO: #pragma
         return;
     } else {
         preprocessor_error("Unknown preprocessor directive", directive->line, directive->column);
@@ -1046,6 +1048,7 @@ static void process_tokens(ppContext* ctx) {
                 preprocessor_error(msg, token->line, token->column);
             } else if (token->type == PP_HEADER_NAME)
                 preprocessor_error("Unexpected #include header name", token->line, token->column);
+            // TODO: _Pragma
             if (token->type == PP_IDENTIFIER && expand_macro(ctx, token))
                 continue;
             append(ctx->output, token);

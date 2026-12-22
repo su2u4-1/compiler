@@ -145,6 +145,7 @@ static ppIntValue eval_unary_expr(ppContext* ctx, bool skip) {
         } else
             return is_true(operand) ? pp_false : pp_true;
     } else if (t->type == PP_IDENTIFIER && t->value == P_PRAGMA_) {
+        // TODO: handle _Pragma operator
         pp_get(ctx);  // consume '_Pragma'
         if (expect_token(ctx, "Expected ( after _Pragma", t->line, t->column, PP_SYMBOL, SYMBOL_L_PARENTHESIS))
             if (expect_token(ctx, "Expected string literal after _Pragma(", t->line, t->column, PP_STRING, NULL))

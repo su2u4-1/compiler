@@ -108,6 +108,7 @@ static bool compile(Options* opt, string source_path, bool multi) {
     // parse
     Parser* parser = create_parser(tokens, source_path);
     AST_TU* tu = parse_parser(parser);
+    // TODO: warn on empty translation unit
     if (parser->error_count > 0) {
         fprintf(stderr, "[Error] %s: Parsing failed with %d error(s).\n", source_path, parser->error_count);
         return false;
@@ -115,6 +116,8 @@ static bool compile(Options* opt, string source_path, bool multi) {
     if (opt->a) output_ast(out_name(".ast"), tu);
     if (opt->ac) print_ast(out_name(".ast.c"), tu);
 
+    // TODO: semantic_analyze and codegen
+    // TODO: output IR
     return true;
 }
 

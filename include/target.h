@@ -30,9 +30,9 @@
 #define TARGET_IS_BIG_ENDIAN 0
 
 // TODO: this is a placeholder for target-specific definitions. In a real implementation, these would be determined based on the target architecture and platform.
-#define DEFAULT_INCLUDE_PATHS {"TODO"}
+#define DEFAULT_INCLUDE_PATHS {"TODO"}  // TODO
 #define COUNT_OF_DEFAULT_INCLUDE_PATHS 1
-#define DEFAULT_DEFINES {"TODO"}
+#define DEFAULT_DEFINES {"TODO"}  // TODO
 #define COUNT_OF_DEFAULT_DEFINES 1
 
 #define VOID_SIZE 0

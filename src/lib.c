@@ -231,7 +231,7 @@ void* list_pop_front(List* self, int type_id) {
     if (list_empty(self))
         return NULL;
     if (self->type_id != type_id) {
-        fprintf(stderr, "[lib Error at <list_pop>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
+        fprintf(stderr, "[lib Error] at <list_pop_front>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
         return NULL;
     }
     void* data = self->head->data;
@@ -245,7 +245,7 @@ void* list_pop_back(List* self, int type_id) {
     if (list_empty(self))
         return NULL;
     if (self->type_id != type_id) {
-        fprintf(stderr, "[lib Error at <list_pop_back>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
+        fprintf(stderr, "[lib Error] at <list_pop_back>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
         return NULL;
     }
     void* data = self->tail->data;
@@ -267,7 +267,7 @@ void* list_peek_front(List* self, int type_id) {
     if (list_empty(self))
         return NULL;
     if (self->type_id != type_id) {
-        fprintf(stderr, "[lib Error at <list_peek_front>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
+        fprintf(stderr, "[lib Error] at <list_peek_front>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
         return NULL;
     }
     return self->head->data;
@@ -277,7 +277,7 @@ void* list_peek_back(List* self, int type_id) {
     if (list_empty(self))
         return NULL;
     if (self->type_id != type_id) {
-        fprintf(stderr, "[lib Error at <list_peek_back>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
+        fprintf(stderr, "[lib Error] at <list_peek_back>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
         return NULL;
     }
     return self->tail->data;
