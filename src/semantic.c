@@ -166,7 +166,7 @@ static void analyze_struct_union(Semantic* ctx, IR_StructUnion* struct_union, li
                 intmax_t v = 0;
                 if (expr == NULL)
                     ;
-                else if (expr != NULL && !eval_const_int(expr, &v))
+                else if (!eval_const_int(expr, &v))
                     semantic_error(struct_decl->constant_expr->token, "Bitfield size must be a constant integer expression");
                 else if (v < 0)
                     semantic_error(struct_decl->constant_expr->token, "Bitfield size must be non-negative");
@@ -648,6 +648,7 @@ static IR_Type* analyze_array_suffix(Semantic* ctx, AST_DirectDeclarator* node, 
             semantic_error(length_expr->token, "Array size is not an integer constant expression");
             return NULL;
         }
+        // TODO: support arr[0]
         if (length <= 0) {
             semantic_error(length_expr->token, "Array size must be greater than 0");
             return NULL;
@@ -1121,7 +1122,7 @@ static void analyze_static_assert_decl(Semantic* ctx, AST_StaticAssertDecl* node
     if (expr == NULL) return;
     intmax_t value = 0;
     if (!eval_const_int(expr, &value))
-        semantic_error(node->expr->token, "This expression is not a constant expression.");
+        semantic_error(node->expr->token, "This expression is not a constant expression");
     else if (value == 0)
         static_assert_report(ctx, node->token, node->message->literal.str);
 }
@@ -1201,6 +1202,10 @@ static IR_Decl* analyze_init_decl(Semantic* ctx, AST_InitDecl* node, DeclSpecInf
         decl->is_func_proto = true;
         decl->decl.func_proto = type->type.func_type;
     } else if (node->initializer != NULL) {
+        if (symbol->is_defined) {
+            semantic_error(id, string_splice("Redefinition of '%s'", id->value));
+            return NULL;
+        }
         if (info->storage == KEYWORD_EXTERN && ctx->scope->kind != SCOPE_FILE)
             semantic_error(id, "Block-scope extern variable cannot have an initializer");
         InitNode* tree = create_init_tree(symbol->type);
@@ -1345,6 +1350,7 @@ IR_TU* semantic_analyze(AST_TU* ast) {
     foreach (AST_ExternDecl*, extern_decl, ast->extern_decls)
         foreach (IR_ExternDecl*, decl, analyze_extern_decl(ctx, extern_decl))
             append(tu->extern_decls, decl);
+    // TODO: warn about static functions that are used but never defined
     foreach (IR_ExternDecl*, decl, tu->extern_decls) {
         if (decl->is_func)
             continue;

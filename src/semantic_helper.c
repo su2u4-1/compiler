@@ -49,10 +49,79 @@ IR_Symbol* find_symbol(IR_Scope* scope, string name, bool search_names, bool cur
 }
 
 IR_Symbol* declare_name(Semantic* ctx, Token* id, IR_Type* type, IR_SymbolKind kind, string storage) {
-    // TODO: set linkage, is_static_storage, is_register and is_tentative
-    // TODO: append to func->locals and tu->static_vars
-    // TODO: report block-scope static functions
-    return NULL;  // placeholder
+    if (id == NULL) {
+        IR_Symbol* symbol = create_symbol(NULL, NULL, type, kind);
+        if (ctx->scope->kind == SCOPE_FILE) {
+            symbol->is_static_storage = true;
+            append(ctx->tu->static_vars, symbol);
+        } else if (ctx->scope->kind == SCOPE_BLOCK)
+            append(ctx->func->locals, symbol);
+        return symbol;
+    }
+    if (type->type_kind == TYPE_FUNCTION) {
+        if (storage == KEYWORD_AUTO || storage == KEYWORD_REGISTER || (ctx->scope->kind != SCOPE_FILE && storage == KEYWORD_STATIC)) {
+            semantic_error(id, "Invalid storage class for function declaration");
+            return NULL;
+        }
+    }
+    if (ctx->scope->kind == SCOPE_FILE && (storage == KEYWORD_AUTO || storage == KEYWORD_REGISTER)) {
+        semantic_error(id, "Invalid storage class for file-scope declaration");
+        return NULL;
+    }
+    IR_Symbol* symbol = find_symbol(ctx->scope, id->value, true, true);
+    IR_Linkage linkage = LINKAGE_NONE;
+    // TODO: block-scope extern should inherit linkage from outer scopes
+    if (storage == KEYWORD_STATIC && ctx->scope->kind == SCOPE_FILE)
+        linkage = LINKAGE_INTERNAL;
+    else if (storage == KEYWORD_EXTERN || (storage == NULL && type->type_kind == TYPE_FUNCTION))
+        linkage = symbol != NULL ? symbol->linkage : LINKAGE_EXTERNAL;
+    else if ((kind == SYMBOL_VAR || kind == SYMBOL_FUNC) && storage == NULL && ctx->scope->kind == SCOPE_FILE)
+        linkage = LINKAGE_EXTERNAL;
+    if (symbol != NULL) {
+        if (kind != symbol->kind)
+            semantic_error(id, string_splice("Redeclaration of '%s' with different kind", id->value));
+        else if (symbol->kind == SYMBOL_ENUM_CONST)
+            semantic_error(id, string_splice("Redeclaration of enum constant '%s'", id->value));
+        else if (symbol->kind == SYMBOL_TYPEDEF) {
+            if (is_compatible_type(symbol->type, type)) return symbol;
+            semantic_error(id, string_splice("Redeclaration of '%s' with incompatible type", id->value));
+        } else {
+            if (symbol->linkage == LINKAGE_NONE || linkage == LINKAGE_NONE)
+                semantic_error(id, string_splice("Redeclaration of '%s'", id->value));
+            else if (symbol->linkage != linkage)
+                semantic_error(id, string_splice("Redeclaration of '%s' with different linkage", id->value));
+            else if (!is_compatible_type(symbol->type, type))
+                semantic_error(id, string_splice("Redeclaration of '%s' with incompatible type", id->value));
+            else {
+                if (type->type_kind == TYPE_ARRAY && !is_complete_type(symbol->type) && is_complete_type(type))
+                    symbol->type = type;
+                if (kind == SYMBOL_VAR && !symbol->is_defined && ctx->scope->kind == SCOPE_FILE && storage != KEYWORD_EXTERN)
+                    symbol->is_tentative = true;
+                return symbol;
+            }
+        }
+        return NULL;
+    } else {
+        symbol = create_symbol(id, id->value, type, kind);
+        symbol->linkage = linkage;
+        if (kind == SYMBOL_VAR) {
+            symbol->is_register = (storage == KEYWORD_REGISTER);
+            if (ctx->scope->kind == SCOPE_FILE) {
+                symbol->is_static_storage = true;
+                symbol->is_tentative = (storage != KEYWORD_EXTERN);
+            } else if (ctx->scope->kind == SCOPE_BLOCK) {
+                if (storage == KEYWORD_EXTERN)
+                    symbol->is_static_storage = true;
+                else if (storage == KEYWORD_STATIC) {
+                    symbol->is_static_storage = true;
+                    append(ctx->tu->static_vars, symbol);
+                } else
+                    append(ctx->func->locals, symbol);
+            }
+        }
+        append(ctx->scope->names, symbol);
+        return symbol;
+    }
 }
 
 static bool eval_integer(IR_Expression* expr, Integer* out) {
@@ -345,7 +414,10 @@ IR_Expression* convert_for_assignment(Semantic* ctx, IR_Expression* expr, IR_Typ
     } else if ((a->type_kind == TYPE_POINTER && is_integer_type(b)) || (is_integer_type(a) && b->type_kind == TYPE_POINTER))
         semantic_warn(token, "Pointer/integer type mismatch in assignment");
     else {
-        semantic_error(token, "Incompatible types in assignment");
+        if (b->type_kind == TYPE_VOID)
+            semantic_error(token, "Void value not ignored");
+        else
+            semantic_error(token, "Incompatible types in assignment");
         return NULL;
     }
 
