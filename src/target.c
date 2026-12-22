@@ -198,6 +198,8 @@ Integer integer_shr(Integer a, Integer b, TVStatus* status) {
     check_int(b);
     if (is_negative(b) || b.value >= a.count_of_bits) {
         if (status) *status = is_negative(b) ? TV_SHIFT_NEGATIVE : TV_SHIFT_TOO_LARGE;
+        if (!is_negative(b) && is_negative(a))
+            return with_value(UINT64_MAX);
         return with_value(0);
     }
     unsigned n = (unsigned)b.value;

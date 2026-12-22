@@ -30,81 +30,74 @@ static bool expect_token(ppContext* ctx, char* message, size_t line, size_t colu
     return true;
 }
 
-typedef struct {
-    union {
-        intmax_t sign;
-        uintmax_t unsign;
-    } value;
-    bool is_unsigned;
-} ppIntValue;
-
-#define pp_sign(v) ((ppIntValue){.value.sign = (v), .is_unsigned = false})
-#define pp_unsign(v) ((ppIntValue){.value.unsign = (v), .is_unsigned = true})
-static inline bool is_true(ppIntValue v) { return v.is_unsigned ? v.value.unsign != 0 : v.value.sign != 0; }
-static inline intmax_t get_sign(ppIntValue v) { return v.is_unsigned ? (intmax_t)v.value.unsign : v.value.sign; }
-static inline uintmax_t get_unsign(ppIntValue v) { return v.is_unsigned ? v.value.unsign : (uintmax_t)v.value.sign; }
-static inline ppIntValue pp_bool(ppIntValue b) { return pp_sign(is_true(b) ? 1 : 0); }
+#define pp_sign(v) intmax_to_integer((v), TARGET_MAXINT_BITS, NULL)
+#define is_true(v) (!integer_is_zero((v)))
+#define pp_bool(v) pp_sign(is_true(v) ? 1 : 0)
 #define pp_true pp_sign(1)
 #define pp_false pp_sign(0)
 
-static ppIntValue eval_number_literal(ppContext* ctx, ppToken* t, bool skip) {
+#define usual_convert(a, b)                                    \
+    do {                                                       \
+        if ((a).is_unsigned != (b).is_unsigned) {              \
+            (a) = integer_cast((a), TARGET_MAXINT_BITS, true); \
+            (b) = integer_cast((b), TARGET_MAXINT_BITS, true); \
+        }                                                      \
+    } while (0)
+
+#define warn_if_overflow(status, t, skip)                                                      \
+    do {                                                                                       \
+        if ((status) == TV_OVERFLOW && !(skip))                                                \
+            preprocessor_warn("Integer constant expression overflow", (t)->line, (t)->column); \
+    } while (0)
+
+static Integer eval_number_literal(ppContext* ctx, ppToken* t) {
     assert(t != NULL && t->type == PP_NUMBER);
     TVStatus status;
     Integer literal = parse_literal_to_integer(t->value, &status);
     if (status == TV_OVERFLOW) {
-        if (!skip)
-            preprocessor_warn("Integer constant is too large", t->line, t->column);
-        uintmax_t v = integer_to_uintmax(literal, NULL);
-        if (strpbrk(t->value, "uU") != NULL)
-            return pp_unsign(v);
-        return pp_sign((intmax_t)v);
-    } else if (status == TV_LITERAL_FORCED_UNSIGNED) {
-        if (!skip)
-            preprocessor_warn("Integer constant is forced to be unsigned", t->line, t->column);
-    } else if (status == TV_INVALID_LITERAL) {
+        preprocessor_warn("Integer constant is too large", t->line, t->column);
+        return integer_cast(literal, TARGET_MAXINT_BITS, strpbrk(t->value, "uU") != NULL);
+    } else if (status == TV_LITERAL_FORCED_UNSIGNED)
+        preprocessor_warn("Integer constant is forced to be unsigned", t->line, t->column);
+    else if (status == TV_INVALID_LITERAL) {
         parse_literal_to_float(t->value, &status);
-        if (!skip) {
-            if (status != TV_INVALID_LITERAL)
-                preprocessor_error("Floating constant in preprocessor expression", t->line, t->column);
-            else
-                preprocessor_error("Invalid integer constant", t->line, t->column);
-        }
+        if (status != TV_INVALID_LITERAL)
+            preprocessor_error("Floating constant in preprocessor expression", t->line, t->column);
+        else
+            preprocessor_error("Invalid integer constant", t->line, t->column);
         return pp_sign(0);
     } else if (status != TV_OK) assert(false);
 
-    uintmax_t v = integer_to_uintmax(literal, NULL);
-    if (strpbrk(t->value, "uU") != NULL || v > (uintmax_t)TARGET_MAXINT_MAX)
-        return pp_unsign(v);
-    return pp_sign((intmax_t)v);
+    bool is_unsigned = strpbrk(t->value, "uU") != NULL || literal.value > (uint64_t)TARGET_MAXINT_MAX;
+    return integer_cast(literal, TARGET_MAXINT_BITS, is_unsigned);
 }
 
 typedef struct {
     ppContext* ctx;
     ppToken* t;
-    bool skip;
 } ctx_for_report_escape;
 static void report_escape(StringCharEscapeResult result, size_t pos, void* ctx_) {
     ctx_for_report_escape* c = ctx_;
     ppContext* ctx = c->ctx;
     ppToken* t = c->t;
-    if (result == ESC_OK || c->skip) return;
+    if (result == ESC_OK) return;
     if (is_error_escape(result))
         preprocessor_error(escape_message(result), t->line, t->column + pos);
     else
         preprocessor_warn(escape_message(result), t->line, t->column + pos);
 }
 
-static int eval_char_literal(ppContext* ctx, ppToken* t, bool skip) {
+static int eval_char_literal(ppContext* ctx, ppToken* t) {
     assert(t != NULL && t->type == PP_CHAR);
     bool error = false;
-    int literal = decode_char_literal(t->value, &error, report_escape, (void*)&(ctx_for_report_escape){.ctx = ctx, .t = t, .skip = skip});
+    int literal = decode_char_literal(t->value, &error, report_escape, (void*)&(ctx_for_report_escape){.ctx = ctx, .t = t});
     if (error) return 0;
     return literal;
 }
 
-static ppIntValue eval_conditional_expr(ppContext* ctx, bool skip);
+static Integer eval_conditional_expr(ppContext* ctx, bool skip);
 
-static ppIntValue eval_unary_expr(ppContext* ctx, bool skip) {
+static Integer eval_unary_expr(ppContext* ctx, bool skip) {
     ppToken* t = pp_peek(ctx);
     if (is_eof(t) || t->type == PP_NEWLINE) {
         preprocessor_error("Expected primary expression", t == NULL ? 0 : t->line, t == NULL ? 0 : t->column);
@@ -129,20 +122,17 @@ static ppIntValue eval_unary_expr(ppContext* ctx, bool skip) {
         return pp_false;
     } else if (t->type == PP_SYMBOL && (t->value == SYMBOL_ADD || t->value == SYMBOL_SUB || t->value == SYMBOL_BITWISE_NOT || t->value == SYMBOL_LOGICAL_NOT)) {
         pp_get(ctx);  // consume '+', '-', '~', or '!'
-        ppIntValue operand = eval_unary_expr(ctx, skip);
+        Integer operand = eval_unary_expr(ctx, skip);
         if (t->value == SYMBOL_ADD)
             return operand;
         else if (t->value == SYMBOL_SUB) {
-            if (operand.is_unsigned)
-                return pp_unsign(0U - operand.value.unsign);
-            else
-                return pp_sign((intmax_t)(0 - (uintmax_t)get_sign(operand)));
-        } else if (t->value == SYMBOL_BITWISE_NOT) {
-            if (operand.is_unsigned)
-                return pp_unsign(~operand.value.unsign);
-            else
-                return pp_sign(~operand.value.sign);
-        } else
+            TVStatus status;
+            operand = integer_neg(operand, &status);
+            warn_if_overflow(status, t, skip);
+            return operand;
+        } else if (t->value == SYMBOL_BITWISE_NOT)
+            return integer_not(operand);
+        else
             return is_true(operand) ? pp_false : pp_true;
     } else if (t->type == PP_IDENTIFIER && t->value == P_PRAGMA_) {
         // TODO: handle _Pragma operator
@@ -158,251 +148,168 @@ static ppIntValue eval_unary_expr(ppContext* ctx, bool skip) {
         return pp_sign(0);
     } else if (t->type == PP_NUMBER) {
         t = pp_get(ctx);  // consume number
-        return eval_number_literal(ctx, t, skip);
+        return eval_number_literal(ctx, t);
     } else if (t->type == PP_CHAR) {
         t = pp_get(ctx);  // consume char literal
-        return pp_sign((intmax_t)eval_char_literal(ctx, t, skip));
+        return pp_sign((intmax_t)eval_char_literal(ctx, t));
     } else if (t->type == PP_SYMBOL && t->value == SYMBOL_L_PARENTHESIS) {
         t = pp_get(ctx);  // consume '('
-        ppIntValue result = eval_conditional_expr(ctx, skip);
+        Integer result = eval_conditional_expr(ctx, skip);
         t = pp_peek(ctx);
         if (!expect_token(ctx, "Expected ) after expression", t->line, t->column, PP_SYMBOL, SYMBOL_R_PARENTHESIS))
             return pp_sign(0);
         return result;
     } else {
-        if (!skip)
-            preprocessor_error("Expected primary expression", t->line, t->column);
+        preprocessor_error("Expected primary expression", t->line, t->column);
         return pp_sign(0);
     }
 }
 
-static ppIntValue eval_multiplicative_expr(ppContext* ctx, bool skip) {
-    ppIntValue result = eval_unary_expr(ctx, skip);
+static Integer eval_multiplicative_expr(ppContext* ctx, bool skip) {
+    Integer result = eval_unary_expr(ctx, skip);
     ppToken* t = pp_peek(ctx);
     while (!is_eof(t) && t->type == PP_SYMBOL && (t->value == SYMBOL_MUL || t->value == SYMBOL_DIV || t->value == SYMBOL_MOD)) {
         t = pp_get(ctx);  // consume '*', '/', or '%'
-        ppIntValue right = eval_unary_expr(ctx, skip);
+        Integer right = eval_unary_expr(ctx, skip);
+        usual_convert(result, right);
         if (t->value == SYMBOL_MUL) {
-            if (!result.is_unsigned && !right.is_unsigned)
-                result = pp_sign((intmax_t)((uintmax_t)get_sign(result) * (uintmax_t)get_sign(right)));
-            else
-                result = pp_unsign(get_unsign(result) * get_unsign(right));
-        } else if (t->value == SYMBOL_DIV) {
-            if (!is_true(right)) {  // right == 0
-                if (!skip)
-                    preprocessor_error("Division by zero", t->line, t->column);
-                result = pp_sign(0);
-                break;
-            } else if (!result.is_unsigned && !right.is_unsigned) {
-                if (!right.is_unsigned && get_sign(result) == TARGET_MAXINT_MIN && get_sign(right) == -1) {
-                    if (!skip)
-                        preprocessor_error("Integer constant expression overflow", t->line, t->column);
-                    result = pp_sign(0);
-                } else
-                    result = pp_sign(get_sign(result) / get_sign(right));
-            } else
-                result = pp_unsign(get_unsign(result) / get_unsign(right));
+            TVStatus status;
+            result = integer_mul(result, right, &status);
+            warn_if_overflow(status, t, skip);
         } else {
-            if (!is_true(right)) {  // right == 0
+            TVStatus status;
+            if (t->value == SYMBOL_DIV)
+                result = integer_div(result, right, &status);
+            else
+                result = integer_mod(result, right, &status);
+            if (status == TV_DIV_BY_ZERO) {
                 if (!skip)
-                    preprocessor_error("Modulo by zero", t->line, t->column);
-                result = pp_sign(0);
-                break;
-            } else if (!result.is_unsigned && !right.is_unsigned) {
-                if (!right.is_unsigned && get_sign(result) == TARGET_MAXINT_MIN && get_sign(right) == -1) {
-                    if (!skip)
-                        preprocessor_error("Integer constant expression overflow", t->line, t->column);
-                    result = pp_sign(0);
-                } else
-                    result = pp_sign(get_sign(result) % get_sign(right));
+                    preprocessor_error(t->value == SYMBOL_DIV ? "Division by zero" : "Modulo by zero", t->line, t->column);
             } else
-                result = pp_unsign(get_unsign(result) % get_unsign(right));
+                warn_if_overflow(status, t, skip);  // INTMAX_MIN / -1
         }
         t = pp_peek(ctx);
     }
     return result;
 }
 
-static ppIntValue eval_additive_expr(ppContext* ctx, bool skip) {
-    ppIntValue result = eval_multiplicative_expr(ctx, skip);
+static Integer eval_additive_expr(ppContext* ctx, bool skip) {
+    Integer result = eval_multiplicative_expr(ctx, skip);
     ppToken* t = pp_peek(ctx);
     while (!is_eof(t) && t->type == PP_SYMBOL && (t->value == SYMBOL_ADD || t->value == SYMBOL_SUB)) {
         t = pp_get(ctx);  // consume '+' or '-'
-        ppIntValue right = eval_multiplicative_expr(ctx, skip);
-        if (t->value == SYMBOL_ADD) {
-            if (!result.is_unsigned && !right.is_unsigned)
-                result = pp_sign((intmax_t)((uintmax_t)get_sign(result) + (uintmax_t)get_sign(right)));
-            else
-                result = pp_unsign(get_unsign(result) + get_unsign(right));
-        } else {
-            if (!result.is_unsigned && !right.is_unsigned)
-                result = pp_sign((intmax_t)((uintmax_t)get_sign(result) - (uintmax_t)get_sign(right)));
-            else
-                result = pp_unsign(get_unsign(result) - get_unsign(right));
-        }
+        Integer right = eval_multiplicative_expr(ctx, skip);
+        usual_convert(result, right);
+        TVStatus status;
+        if (t->value == SYMBOL_ADD)
+            result = integer_add(result, right, &status);
+        else
+            result = integer_sub(result, right, &status);
+        warn_if_overflow(status, t, skip);
         t = pp_peek(ctx);
     }
     return result;
 }
 
-static ppIntValue eval_shift_expr(ppContext* ctx, bool skip) {
-    ppIntValue result = eval_additive_expr(ctx, skip);
+static Integer eval_shift_expr(ppContext* ctx, bool skip) {
+    Integer result = eval_additive_expr(ctx, skip);
     ppToken* t = pp_peek(ctx);
     while (!is_eof(t) && t->type == PP_SYMBOL && (t->value == SYMBOL_L_SHIFT || t->value == SYMBOL_R_SHIFT)) {
         t = pp_get(ctx);  // consume '<<' or '>>'
-        ppIntValue right = eval_additive_expr(ctx, skip);
-        uintmax_t n = 0;
-        if (right.is_unsigned)
-            n = get_unsign(right);
-        else if (get_sign(right) < 0) {
-            if (!skip) {
-                preprocessor_error("Negative shift count", t->line, t->column);
-                result = pp_sign(0);
-                break;
-            }
+        Integer right = eval_additive_expr(ctx, skip);
+        TVStatus status;
+        if (t->value == SYMBOL_L_SHIFT)
+            result = integer_shl(result, right, &status);
+        else
+            result = integer_shr(result, right, &status);
+        if (status == TV_SHIFT_NEGATIVE || status == TV_SHIFT_TOO_LARGE) {
+            if (!skip)
+                preprocessor_warn(status == TV_SHIFT_NEGATIVE ? "Negative shift count" : "Shift count too large", t->line, t->column);
         } else
-            n = (uintmax_t)get_sign(right);
-
-        if (n >= TARGET_MAXINT_BITS) {
-            if (!skip) {
-                preprocessor_error("Shift count too large", t->line, t->column);
-                result = pp_sign(0);
-                break;
-            }
-            n = 0;
-        }
-
-        if (t->value == SYMBOL_L_SHIFT) {
-            uintmax_t shifted = get_unsign(result) << n;
-            if (!result.is_unsigned && shifted > (uintmax_t)TARGET_MAXINT_MAX) {
-                if (!skip)
-                    preprocessor_error("Integer constant expression overflow", t->line, t->column);
-                result = pp_sign(0);
-                break;
-            }
-            result = result.is_unsigned ? pp_unsign(shifted) : pp_sign((intmax_t)shifted);
-        } else {
-            if (result.is_unsigned)
-                result = pp_unsign(get_unsign(result) >> n);
-            else {
-                intmax_t value = get_sign(result);
-                if (value >= 0)
-                    value >>= n;
-                else {
-                    uintmax_t magnitude = (uintmax_t)(-(value + 1)) + 1;
-                    uintmax_t shifted = magnitude >> n;
-                    if ((magnitude & ((((uintmax_t)1) << n) - 1)) != 0)
-                        shifted++;
-                    value = -(intmax_t)shifted;
-                }
-                result = pp_sign(value);
-            }
-        }
+            warn_if_overflow(status, t, skip);
         t = pp_peek(ctx);
     }
     return result;
 }
 
-static ppIntValue eval_relational_expr(ppContext* ctx, bool skip) {
-    ppIntValue result = eval_shift_expr(ctx, skip);
+static Integer eval_relational_expr(ppContext* ctx, bool skip) {
+    Integer result = eval_shift_expr(ctx, skip);
     ppToken* t = pp_peek(ctx);
     while (!is_eof(t) && t->type == PP_SYMBOL && (t->value == SYMBOL_LT || t->value == SYMBOL_GT || t->value == SYMBOL_LE || t->value == SYMBOL_GE)) {
         t = pp_get(ctx);  // consume '<', '>', '<=', '>='
-        ppIntValue right = eval_shift_expr(ctx, skip);
-        bool cmp;
-        if (!result.is_unsigned && !right.is_unsigned) {
-            intmax_t left_val = get_sign(result);
-            intmax_t right_val = get_sign(right);
-            if (t->value == SYMBOL_LT)
-                cmp = left_val < right_val;
-            else if (t->value == SYMBOL_GT)
-                cmp = left_val > right_val;
-            else if (t->value == SYMBOL_LE)
-                cmp = left_val <= right_val;
-            else
-                cmp = left_val >= right_val;
-        } else {
-            uintmax_t left_val = get_unsign(result);
-            uintmax_t right_val = get_unsign(right);
-            if (t->value == SYMBOL_LT)
-                cmp = left_val < right_val;
-            else if (t->value == SYMBOL_GT)
-                cmp = left_val > right_val;
-            else if (t->value == SYMBOL_LE)
-                cmp = left_val <= right_val;
-            else
-                cmp = left_val >= right_val;
-        }
-        result = cmp ? pp_true : pp_false;
+        Integer right = eval_shift_expr(ctx, skip);
+        usual_convert(result, right);
+        TVCompare cmp = integer_cmp(result, right);
+        bool b;
+        if (t->value == SYMBOL_LT)
+            b = cmp == TV_LESS;
+        else if (t->value == SYMBOL_GT)
+            b = cmp == TV_GREATER;
+        else if (t->value == SYMBOL_LE)
+            b = cmp != TV_GREATER;
+        else
+            b = cmp != TV_LESS;
+        result = b ? pp_true : pp_false;
         t = pp_peek(ctx);
     }
     return result;
 }
 
-static ppIntValue eval_equality_expr(ppContext* ctx, bool skip) {
-    ppIntValue result = eval_relational_expr(ctx, skip);
+static Integer eval_equality_expr(ppContext* ctx, bool skip) {
+    Integer result = eval_relational_expr(ctx, skip);
     ppToken* t = pp_peek(ctx);
     while (!is_eof(t) && t->type == PP_SYMBOL && (t->value == SYMBOL_EQ || t->value == SYMBOL_NE)) {
         t = pp_get(ctx);  // consume '==' or '!='
-        ppIntValue right = eval_relational_expr(ctx, skip);
-        bool eq;
-        if (!result.is_unsigned && !right.is_unsigned)
-            eq = get_sign(result) == get_sign(right);
-        else
-            eq = get_unsign(result) == get_unsign(right);
+        Integer right = eval_relational_expr(ctx, skip);
+        usual_convert(result, right);
+        bool eq = integer_cmp(result, right) == TV_EQUAL;
         result = ((t->value == SYMBOL_EQ) == eq) ? pp_true : pp_false;
         t = pp_peek(ctx);
     }
     return result;
 }
 
-static ppIntValue eval_and_expr(ppContext* ctx, bool skip) {
-    ppIntValue result = eval_equality_expr(ctx, skip);
+static Integer eval_and_expr(ppContext* ctx, bool skip) {
+    Integer result = eval_equality_expr(ctx, skip);
     ppToken* t = pp_peek(ctx);
     while (!is_eof(t) && t->type == PP_SYMBOL && t->value == SYMBOL_BITWISE_AND) {
         pp_get(ctx);  // consume '&'
-        ppIntValue right = eval_equality_expr(ctx, skip);
-        if (!result.is_unsigned && !right.is_unsigned)
-            result = pp_sign(get_sign(result) & get_sign(right));
-        else
-            result = pp_unsign(get_unsign(result) & get_unsign(right));
+        Integer right = eval_equality_expr(ctx, skip);
+        usual_convert(result, right);
+        result = integer_and(result, right);
         t = pp_peek(ctx);
     }
     return result;
 }
 
-static ppIntValue eval_exclusive_or_expr(ppContext* ctx, bool skip) {
-    ppIntValue result = eval_and_expr(ctx, skip);
+static Integer eval_exclusive_or_expr(ppContext* ctx, bool skip) {
+    Integer result = eval_and_expr(ctx, skip);
     ppToken* t = pp_peek(ctx);
     while (!is_eof(t) && t->type == PP_SYMBOL && t->value == SYMBOL_XOR) {
         pp_get(ctx);  // consume '^'
-        ppIntValue right = eval_and_expr(ctx, skip);
-        if (!result.is_unsigned && !right.is_unsigned)
-            result = pp_sign(get_sign(result) ^ get_sign(right));
-        else
-            result = pp_unsign(get_unsign(result) ^ get_unsign(right));
+        Integer right = eval_and_expr(ctx, skip);
+        usual_convert(result, right);
+        result = integer_xor(result, right);
         t = pp_peek(ctx);
     }
     return result;
 }
 
-static ppIntValue eval_inclusive_or_expr(ppContext* ctx, bool skip) {
-    ppIntValue result = eval_exclusive_or_expr(ctx, skip);
+static Integer eval_inclusive_or_expr(ppContext* ctx, bool skip) {
+    Integer result = eval_exclusive_or_expr(ctx, skip);
     ppToken* t = pp_peek(ctx);
     while (!is_eof(t) && t->type == PP_SYMBOL && t->value == SYMBOL_BITWISE_OR) {
         pp_get(ctx);  // consume '|'
-        ppIntValue right = eval_exclusive_or_expr(ctx, skip);
-        if (!result.is_unsigned && !right.is_unsigned)
-            result = pp_sign(get_sign(result) | get_sign(right));
-        else
-            result = pp_unsign(get_unsign(result) | get_unsign(right));
+        Integer right = eval_exclusive_or_expr(ctx, skip);
+        usual_convert(result, right);
+        result = integer_or(result, right);
         t = pp_peek(ctx);
     }
     return result;
 }
 
-static ppIntValue eval_logic_and_expr(ppContext* ctx, bool skip) {
-    ppIntValue result = eval_inclusive_or_expr(ctx, skip);
+static Integer eval_logic_and_expr(ppContext* ctx, bool skip) {
+    Integer result = eval_inclusive_or_expr(ctx, skip);
     ppToken* t = pp_peek(ctx);
     while (!is_eof(t) && t->type == PP_SYMBOL && t->value == SYMBOL_LOGICAL_AND) {
         pp_get(ctx);  // consume '&&'
@@ -417,8 +324,8 @@ static ppIntValue eval_logic_and_expr(ppContext* ctx, bool skip) {
     return result;
 }
 
-static ppIntValue eval_logic_or_expr(ppContext* ctx, bool skip) {
-    ppIntValue result = eval_logic_and_expr(ctx, skip);
+static Integer eval_logic_or_expr(ppContext* ctx, bool skip) {
+    Integer result = eval_logic_and_expr(ctx, skip);
     ppToken* t = pp_peek(ctx);
     while (!is_eof(t) && t->type == PP_SYMBOL && t->value == SYMBOL_LOGICAL_OR) {
         pp_get(ctx);  // consume '||'
@@ -433,12 +340,12 @@ static ppIntValue eval_logic_or_expr(ppContext* ctx, bool skip) {
     return result;
 }
 
-static ppIntValue eval_conditional_expr(ppContext* ctx, bool skip) {
-    ppIntValue result = eval_logic_or_expr(ctx, skip);
+static Integer eval_conditional_expr(ppContext* ctx, bool skip) {
+    Integer result = eval_logic_or_expr(ctx, skip);
     ppToken* t = pp_peek(ctx);
     if (!is_eof(t) && t->type == PP_SYMBOL && t->value == SYMBOL_QUESTION) {
         pp_get(ctx);  // consume '?'
-        ppIntValue skipped = result.is_unsigned ? pp_unsign(0) : pp_sign(0);
+        Integer skipped = integer_cast(pp_sign(0), TARGET_MAXINT_BITS, result.is_unsigned);
         if (is_true(result)) {
             result = eval_conditional_expr(ctx, skip);
             t = pp_peek(ctx);
@@ -455,7 +362,7 @@ static ppIntValue eval_conditional_expr(ppContext* ctx, bool skip) {
                 result = eval_conditional_expr(ctx, skip);
         }
         if (skipped.is_unsigned && !result.is_unsigned)
-            result = pp_unsign((uintmax_t)get_sign(result));
+            result = integer_cast(result, TARGET_MAXINT_BITS, true);
     }
     return result;
 }
