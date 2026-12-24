@@ -1,12 +1,12 @@
-.\build\program.exe ./src/file.c -o ./test/file.out -p -pc -t -tc -a -ac -Iinclude -Itemp_header_for_test
-.\build\program.exe ./src/lexer.c -o ./test/lexer.out -p -pc -t -tc -a -ac -Iinclude -Itemp_header_for_test
-.\build\program.exe ./src/lib.c -o ./test/lib.out -p -pc -t -tc -a -ac -Iinclude -Itemp_header_for_test
-.\build\program.exe ./src/main.c -o ./test/main.out -p -pc -t -tc -a -ac -Iinclude -Itemp_header_for_test
-.\build\program.exe ./src/output.c -o ./test/output.out -p -pc -t -tc -a -ac -Iinclude -Itemp_header_for_test
-.\build\program.exe ./src/parser.c -o ./test/parser.out -p -pc -t -tc -a -ac -Iinclude -Itemp_header_for_test
-.\build\program.exe ./src/pp_lexer_eval.c -o ./test/pp_lexer_eval.out -p -pc -t -tc -a -ac -Iinclude -Itemp_header_for_test
-.\build\program.exe ./src/preprocessor.c -o ./test/preprocessor.out -p -pc -t -tc -a -ac -Iinclude -Itemp_header_for_test
-.\build\program.exe ./src/semantic_helper.c -o ./test/semantic_helper.out -p -pc -t -tc -a -ac -Iinclude -Itemp_header_for_test
-.\build\program.exe ./src/semantic_stmt_expr.c -o ./test/semantic_stmt_expr.out -p -pc -t -tc -a -ac -Iinclude -Itemp_header_for_test
-.\build\program.exe ./src/semantic.c -o ./test/semantic.out -p -pc -t -tc -a -ac -Iinclude -Itemp_header_for_test
-.\build\program.exe ./src/target.c -o ./test/target.out -p -pc -t -tc -a -ac -Iinclude -Itemp_header_for_test
+.\build\program.exe -p -t -a -i -ac -Iinclude -Itemp_header_for_test ./src/file.c -o ./test/file.out
+.\build\program.exe -p -t -a -i -ac -Iinclude -Itemp_header_for_test ./src/lexer.c -o ./test/lexer.out
+.\build\program.exe -p -t -a -i -ac -Iinclude -Itemp_header_for_test ./src/lib.c -o ./test/lib.out
+.\build\program.exe -p -t -a -i -ac -Iinclude -Itemp_header_for_test ./src/main.c -o ./test/main.out
+.\build\program.exe -p -t -a -i -ac -Iinclude -Itemp_header_for_test ./src/output.c -o ./test/output.out
+.\build\program.exe -p -t -a -i -ac -Iinclude -Itemp_header_for_test ./src/parser.c -o ./test/parser.out
+.\build\program.exe -p -t -a -i -ac -Iinclude -Itemp_header_for_test ./src/pp_lexer_eval.c -o ./test/pp_lexer_eval.out
+.\build\program.exe -p -t -a -i -ac -Iinclude -Itemp_header_for_test ./src/preprocessor.c -o ./test/preprocessor.out
+.\build\program.exe -p -t -a -i -ac -Iinclude -Itemp_header_for_test ./src/semantic_helper.c -o ./test/semantic_helper.out
+.\build\program.exe -p -t -a -i -ac -Iinclude -Itemp_header_for_test ./src/semantic_stmt_expr.c -o ./test/semantic_stmt_expr.out
+.\build\program.exe -p -t -a -i -ac -Iinclude -Itemp_header_for_test ./src/semantic.c -o ./test/semantic.out
+.\build\program.exe -p -t -a -i -ac -Iinclude -Itemp_header_for_test ./src/target.c -o ./test/target.out

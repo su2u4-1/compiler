@@ -1,8 +1,17 @@
 typedef unsigned long long size_t;
+typedef long long ptrdiff_t;
 typedef struct {
     long long a;
     long double b;
 } max_align_t;
+typedef signed char int8_t;
+typedef unsigned char uint8_t;
+typedef short int16_t;
+typedef unsigned short uint16_t;
+typedef int int32_t;
+typedef unsigned int uint32_t;
+typedef long long int64_t;
+typedef unsigned long long uint64_t;
 typedef unsigned long long uintmax_t;
 typedef long long intmax_t;
 typedef void *va_list;
@@ -33,6 +42,8 @@ long double strtold(const char *str, char **end);
 size_t strlen(const char *str);
 int strcmp(const char *a, const char *b);
 int strncmp(const char *a, const char *b, size_t count);
+char *strchr(const char *str, int c);
+char *strpbrk(const char *str, const char *accept);
 int memcmp(const void *a, const void *b, size_t size);
 void *memcpy(void *dst, const void *src, size_t size);
 void *memmove(void *dst, const void *src, size_t size);
@@ -97,13 +108,22 @@ enum {
     LIST_TYPE_AST_Enumerator,
     LIST_TYPE_AST_InitializerItem,
     LIST_TYPE_AST_Designator,
-    LIST_TYPE_AST_SpecifierQualifier,
     LIST_TYPE_AST_StructDeclarator,
     LIST_TYPE_AST_DeclStmt,
     LIST_TYPE_AST_AssignmentExpression,
     LIST_TYPE_AST_GenericAssociation,
     LIST_TYPE_AST_TypeName,
     LIST_TYPE_AST_Symbol,
+    LIST_TYPE_IR_Symbol,
+    LIST_TYPE_IR_Initializer,
+    LIST_TYPE_IR_Statement,
+    LIST_TYPE_IR_Param,
+    LIST_TYPE_IR_ExternDecl,
+    LIST_TYPE_IR_EnumItem,
+    LIST_TYPE_IR_StructUnionDecl,
+    LIST_TYPE_IR_Decl,
+    LIST_TYPE_IR_Expression,
+    LIST_TYPE_IR_Type,
 };
 typedef struct Token Token;
 typedef struct ppToken ppToken;
@@ -117,7 +137,6 @@ typedef struct AST_StructDecl AST_StructDecl;
 typedef struct AST_Enumerator AST_Enumerator;
 typedef struct AST_InitializerItem AST_InitializerItem;
 typedef struct AST_Designator AST_Designator;
-typedef struct AST_SpecifierQualifier AST_SpecifierQualifier;
 typedef struct AST_StructDeclarator AST_StructDeclarator;
 typedef struct AST_DeclStmt AST_DeclStmt;
 typedef struct AST_AssignmentExpression AST_AssignmentExpression;
@@ -125,6 +144,16 @@ typedef struct AST_GenericAssociation AST_GenericAssociation;
 typedef struct AST_TypeName AST_TypeName;
 typedef struct AST_Scope AST_Scope;
 typedef struct AST_Symbol AST_Symbol;
+typedef struct IR_Symbol IR_Symbol;
+typedef struct IR_Initializer IR_Initializer;
+typedef struct IR_Statement IR_Statement;
+typedef struct IR_Param IR_Param;
+typedef struct IR_ExternDecl IR_ExternDecl;
+typedef struct IR_EnumItem IR_EnumItem;
+typedef struct IR_StructUnionDecl IR_StructUnionDecl;
+typedef struct IR_Decl IR_Decl;
+typedef struct IR_Expression IR_Expression;
+typedef struct IR_Type IR_Type;
 typedef List *List_string;
 typedef List List_ppToken;
 typedef List List_ppMacro;
@@ -139,32 +168,22 @@ typedef List List_AST_StructDecl;
 typedef List List_AST_Enumerator;
 typedef List List_AST_InitializerItem;
 typedef List List_AST_Designator;
-typedef List List_AST_SpecifierQualifier;
 typedef List List_AST_StructDeclarator;
 typedef List List_AST_DeclStmt;
 typedef List List_AST_AssignmentExpression;
 typedef List List_AST_GenericAssociation;
 typedef List List_AST_TypeName;
 typedef List List_AST_Symbol;
-typedef enum EscapeResult {
-    ESC_OK,
-    ESC_UNKNOWN,
-    ESC_NO_HEX_DIGITS,
-    ESC_HEX_OUT_OF_RANGE,
-    ESC_OCT_OUT_OF_RANGE,
-    ESC_UNSUPPORTED,
-} EscapeResult;
-typedef struct IntLiteral {
-    uintmax_t value;
-    unsigned int base;
-    size_t digits_start;
-    size_t digits_end;
-    _Bool overflow;
-} IntLiteral;
-int hex_digit_value(char c);
-IntLiteral parse_int_digits(const char *s);
-EscapeResult decode_literal_char(const char *s, size_t *pos, unsigned int *value);
-const char *escape_message(EscapeResult result);
+typedef List List_IR_Symbol;
+typedef List List_IR_Initializer;
+typedef List List_IR_Statement;
+typedef List List_IR_Param;
+typedef List List_IR_ExternDecl;
+typedef List List_IR_EnumItem;
+typedef List List_IR_StructUnionDecl;
+typedef List List_IR_Decl;
+typedef List List_IR_Expression;
+typedef List List_IR_Type;
 extern string keywordList[44];
 extern string KEYWORD_ALIGNAS;
 extern string KEYWORD_ALIGNOF;
@@ -291,7 +310,6 @@ typedef struct AST_Statement AST_Statement;
 typedef struct AST_Enumerator AST_Enumerator;
 typedef struct AST_StructDeclarator AST_StructDeclarator;
 typedef struct AST_StructDecl AST_StructDecl;
-typedef struct AST_SpecifierQualifier AST_SpecifierQualifier;
 typedef struct AST_TypeName AST_TypeName;
 typedef struct AST_ParamDecl AST_ParamDecl;
 typedef struct AST_Designator AST_Designator;
@@ -552,24 +570,16 @@ struct AST_StructDecl {
     Token *token;
     union {
         struct {
-            List_AST_SpecifierQualifier *spec_qual_list;
+            List_AST_DeclSpec *spec_qual_list;
             List_AST_StructDeclarator *struct_declarators;
         } general_struct_decl;
         AST_StaticAssertDecl *static_assert_decl;
     } decl;
     _Bool is_static_assert_decl;
 };
-struct AST_SpecifierQualifier {
-    Token *token;
-    union {
-        AST_TypeSpec *type_spec;
-        string type_qualifier;
-    } spec;
-    _Bool is_type_spec;
-};
 struct AST_TypeName {
     Token *token;
-    List_AST_SpecifierQualifier *spec_qual_list;
+    List_AST_DeclSpec *spec_qual_list;
     AST_AbsDeclarator *abs_declarator;
 };
 struct AST_ParamDecl {
@@ -586,10 +596,10 @@ struct AST_Pointer {
 struct AST_Designator {
     Token *token;
     union {
-        AST_ConditionalExpression *constant_expr;
-        Token *identifier;
+        AST_ConditionalExpression *index_expr;
+        Token *member;
     } designator;
-    _Bool is_constant_expr;
+    _Bool is_index;
 };
 struct AST_InitializerItem {
     Token *token;
@@ -723,12 +733,468 @@ struct AST_TU {
     string filename;
     List_AST_ExternDecl *extern_decls;
 };
+int hex_digit_value(char c);
+typedef enum {
+    TV_OK,
+    TV_OVERFLOW,
+    TV_DIV_BY_ZERO,
+    TV_SHIFT_NEGATIVE,
+    TV_SHIFT_TOO_LARGE,
+    TV_FLOAT_OUT_OF_RANGE,
+    TV_FLOAT_UNDERFLOW,
+    TV_INVALID_LITERAL,
+    TV_LITERAL_FORCED_UNSIGNED,
+} TVStatus;
+typedef enum {
+    TV_LESS,
+    TV_EQUAL,
+    TV_GREATER,
+    TV_UNORDERED,
+} TVCompare;
+typedef enum FloatSourceType {
+    SOURCE_TYPE_FLOAT,
+    SOURCE_TYPE_DOUBLE,
+    SOURCE_TYPE_LONG_DOUBLE,
+} FloatSourceType;
+typedef enum IntegerSourceType {
+    SOURCE_TYPE_CHAR,
+    SOURCE_TYPE_SIGNED_CHAR,
+    SOURCE_TYPE_UNSIGNED_CHAR,
+    SOURCE_TYPE_SHORT,
+    SOURCE_TYPE_UNSIGNED_SHORT,
+    SOURCE_TYPE_INT,
+    SOURCE_TYPE_UNSIGNED_INT,
+    SOURCE_TYPE_LONG,
+    SOURCE_TYPE_UNSIGNED_LONG,
+    SOURCE_TYPE_LONG_LONG,
+    SOURCE_TYPE_UNSIGNED_LONG_LONG,
+} IntegerSourceType;
+typedef struct Float {
+    uint64_t lo, hi;
+    enum {
+        FLOAT_KIND_32,
+        FLOAT_KIND_64,
+        FLOAT_KIND_80,
+        FLOAT_KIND_128,
+    } kind;
+    enum {
+        TV_FLOAT_NAN,
+        TV_FLOAT_INF,
+        TV_FLOAT_NORMAL,
+    } flag;
+    FloatSourceType source_type;
+    uint16_t exp;
+    _Bool sign;
+} Float;
+typedef struct Integer {
+    uint64_t value;
+    uint8_t count_of_bits;
+    IntegerSourceType source_type;
+    _Bool is_unsigned;
+} Integer;
+Integer uintmax_to_integer(uintmax_t v, uint8_t count_of_bits, TVStatus *status);
+Integer intmax_to_integer(intmax_t v, uint8_t count_of_bits, TVStatus *status);
+uintmax_t integer_to_uintmax(Integer v, TVStatus *status);
+intmax_t integer_to_intmax(Integer v, TVStatus *status);
+Float long_double_to_float(long double v, uint8_t count_of_bits, TVStatus *status);
+long double float_to_long_double(Float a, TVStatus *status);
+Integer integer_add(Integer a, Integer b, TVStatus *status);
+Integer integer_sub(Integer a, Integer b, TVStatus *status);
+Integer integer_mul(Integer a, Integer b, TVStatus *status);
+Integer integer_div(Integer a, Integer b, TVStatus *status);
+Integer integer_mod(Integer a, Integer b, TVStatus *status);
+Integer integer_neg(Integer a, TVStatus *status);
+Integer integer_and(Integer a, Integer b);
+Integer integer_or(Integer a, Integer b);
+Integer integer_xor(Integer a, Integer b);
+Integer integer_not(Integer a);
+Integer integer_shl(Integer a, Integer b, TVStatus *status);
+Integer integer_shr(Integer a, Integer b, TVStatus *status);
+TVCompare integer_cmp(Integer a, Integer b);
+_Bool integer_is_zero(Integer a);
+Integer integer_cast(Integer a, uint8_t count_of_bits, _Bool is_unsigned);
+Float float_addsub(Float a, Float b, _Bool subtract);
+Float float_mul(Float a, Float b);
+Float float_div(Float a, Float b);
+Float float_neg(Float a);
+TVCompare float_cmp(Float a, Float b);
+_Bool float_is_zero(Float a);
+Float float_cast(Float a, uint8_t count_of_bits);
+Float integer_to_float(Integer a, uint8_t count_of_bits);
+Integer float_to_integer(Float a, uint8_t count_of_bits, _Bool is_unsigned, TVStatus *status);
+Integer parse_literal_to_integer(const char *s, TVStatus *status);
+Float parse_literal_to_float(const char *s, TVStatus *status);
+typedef enum StringCharEscapeResult {
+    ESC_OK,
+    ESC_UNKNOWN,
+    ESC_NON_STANDARD,
+    ESC_NO_HEX_DIGITS,
+    ESC_HEX_OUT_OF_RANGE,
+    ESC_OCT_OUT_OF_RANGE,
+    ESC_UCN_INCOMPLETE,
+    ESC_UCN_INVALID,
+    ESC_UCN_UNSUPPORTED,
+    LITERAL_NOT_TERMINATED,
+    CHAR_EMPTY,
+    CHAR_MULTI,
+    CHAR_TOO_LONG,
+} StringCharEscapeResult;
+typedef struct StringLiteral {
+    const char *data;
+    size_t length;
+} StringLiteral;
+typedef enum Charset {
+    CHARSET_ASCII,
+    CHARSET_UTF8,
+    CHARSET_UTF16,
+    CHARSET_UTF32,
+} Charset;
+typedef struct CharLiteral {
+    uint32_t value;
+    _Bool is_raw;
+} CharLiteral;
+CharLiteral read_source_char(const char *s, size_t *pos, StringCharEscapeResult *result);
+size_t encode_literal_char(CharLiteral c, unsigned char out[4]);
+int decode_char_literal(const char *s, _Bool *has_error, void report_error(StringCharEscapeResult result, size_t pos, void *ctx), void *ctx);
+StringLiteral decode_string_literal(const char *s, void report_error(StringCharEscapeResult result, size_t pos, void *ctx), void *ctx);
+const char *escape_message(StringCharEscapeResult result);
+typedef struct IR_Symbol IR_Symbol;
+typedef struct IR_Scope IR_Scope;
+typedef struct IR_TU IR_TU;
+typedef struct IR_ExternDecl IR_ExternDecl;
+typedef struct IR_FuncDef IR_FuncDef;
+typedef struct IR_FuncProto IR_FuncProto;
+typedef struct IR_Decl IR_Decl;
+typedef struct IR_Initializer IR_Initializer;
+typedef struct IR_Type IR_Type;
+typedef struct IR_Param IR_Param;
+typedef struct IR_Statement IR_Statement;
+typedef struct IR_StructUnion IR_StructUnion;
+typedef struct IR_Enum IR_Enum;
+typedef struct IR_Expression IR_Expression;
+typedef struct IR_EnumItem IR_EnumItem;
+typedef struct IR_StructUnionDecl IR_StructUnionDecl;
+typedef struct IR_CompoundStatement IR_CompoundStatement;
+typedef enum {
+    SYMBOL_VAR,
+    SYMBOL_FUNC,
+    SYMBOL_TYPEDEF,
+    SYMBOL_ENUM_CONST,
+    SYMBOL_TAG,
+    SYMBOL_LABEL,
+} IR_SymbolKind;
+typedef enum {
+    LINKAGE_NONE,
+    LINKAGE_INTERNAL,
+    LINKAGE_EXTERNAL,
+} IR_Linkage;
+struct IR_Symbol {
+    Token *token;
+    string name;
+    IR_SymbolKind kind;
+    IR_Type *type;
+    IR_Linkage linkage;
+    _Bool is_static_storage;
+    _Bool is_register;
+    _Bool is_defined;
+    _Bool is_tentative;
+    _Bool is_inline;
+    _Bool is_noreturn;
+    _Bool is_thread_local;
+    uintmax_t align;
+    intmax_t enum_value;
+};
+typedef enum {
+    SCOPE_FILE,
+    SCOPE_BLOCK,
+    SCOPE_PROTO,
+} IR_ScopeKind;
+struct IR_Scope {
+    IR_Scope *parent;
+    IR_ScopeKind kind;
+    List_IR_Symbol *names;
+    List_IR_Symbol *tags;
+};
+struct IR_Expression {
+    Token *token;
+    IR_Type *type;
+    union {
+        IR_Symbol *symbol;
+        StringLiteral string_literal;
+        Integer int_value;
+        Float float_value;
+        struct {
+            IR_Expression *expr;
+            _Bool is_increment;
+        } postfix;
+        struct {
+            IR_Expression *expr;
+            string op;
+        } prefix;
+        struct {
+            IR_Expression *left;
+            IR_Expression *right;
+            string op;
+        } binary;
+        struct {
+            IR_Expression *left;
+            IR_Expression *right;
+            string op;
+        } assign;
+        struct {
+            IR_Expression *cond_expr;
+            IR_Expression *true_expr;
+            IR_Expression *false_expr;
+        } conditional;
+        List_IR_Expression *comma_exprs;
+        IR_Expression *cast;
+        struct {
+            IR_Expression *callee;
+            List_IR_Expression *args;
+        } call;
+        struct {
+            IR_Expression *obj;
+            IR_StructUnionDecl *member;
+        } member;
+        struct {
+            IR_Type *type_name;
+            List_IR_Initializer *init_list;
+            IR_Symbol *memory;
+        } compound_literal;
+    } expr;
+    enum {
+        EXPR_VAR,
+        EXPR_STRING,
+        EXPR_CONSTANT_INT,
+        EXPR_CONSTANT_FLOAT,
+        EXPR_POSTFIX,
+        EXPR_PREFIX,
+        EXPR_BINARY,
+        EXPR_ASSIGN,
+        EXPR_CONDITIONAL,
+        EXPR_COMMA,
+        EXPR_CAST,
+        EXPR_CALL,
+        EXPR_MEMBER,
+        EXPR_COMPOUND_LITERAL,
+    } expr_type;
+    _Bool is_lvalue;
+};
+struct IR_Statement {
+    Token *token;
+    union {
+        IR_CompoundStatement *compound_stmt;
+        IR_Expression *expr;
+        struct {
+            IR_Symbol *symbol;
+            IR_Statement *stmt;
+        } id_label;
+        struct {
+            intmax_t value;
+            IR_Statement *stmt;
+        } case_label;
+        IR_Statement *default_label;
+        struct {
+            IR_Expression *cond_expr;
+            IR_Statement *then_stmt;
+            IR_Statement *else_stmt;
+        } if_stmt;
+        struct {
+            IR_Expression *cond_expr;
+            IR_Statement *body;
+            List_IR_Statement *cases;
+            IR_Statement *default_stmt;
+        } switch_stmt;
+        struct {
+            IR_Expression *cond_expr;
+            IR_Statement *body;
+        } while_stmt;
+        struct {
+            List_IR_Decl *init_decls;
+            IR_Expression *init_expr;
+            IR_Expression *cond_expr;
+            IR_Expression *incr_expr;
+            IR_Statement *body;
+        } for_stmt;
+        IR_Symbol *goto_label;
+        IR_Statement *continue_;
+        IR_Statement *break_;
+        IR_Expression *return_expr;
+        IR_Decl *decl;
+    } stmt;
+    enum {
+        IR_STMT_COMPOUND,
+        IR_STMT_EXPRESSION,
+        IR_STMT_ID_LABEL,
+        IR_STMT_CASE_LABEL,
+        IR_STMT_DEFAULT_LABEL,
+        IR_STMT_IF,
+        IR_STMT_SWITCH,
+        IR_STMT_WHILE,
+        IR_STMT_DO_WHILE,
+        IR_STMT_FOR,
+        IR_STMT_GOTO,
+        IR_STMT_CONTINUE,
+        IR_STMT_BREAK,
+        IR_STMT_RETURN,
+        IR_STMT_DECL,
+    } stmt_type;
+};
+struct IR_CompoundStatement {
+    Token *token;
+    List_IR_Statement *statements;
+    IR_Scope *scope;
+};
+struct IR_StructUnionDecl {
+    Token *token;
+    IR_Type *type;
+    string name;
+    uintmax_t offset;
+    intmax_t bitfield_size;
+    int bit_offset;
+};
+struct IR_StructUnion {
+    Token *token;
+    string name;
+    List_IR_StructUnionDecl *members;
+    uintmax_t size;
+    uintmax_t align;
+    _Bool is_defining;
+};
+struct IR_EnumItem {
+    Token *token;
+    string name;
+    intmax_t value;
+};
+struct IR_Enum {
+    Token *token;
+    string name;
+    List_IR_EnumItem *items;
+};
+struct IR_Param {
+    Token *token;
+    IR_Type *type;
+    IR_Symbol *symbol;
+};
+struct IR_Initializer {
+    Token *token;
+    uintmax_t offset;
+    uintmax_t size;
+    IR_Expression *expr;
+    intmax_t bitfield_size;
+    int bit_offset;
+};
+typedef enum {
+    TYPE_VOID,
+    TYPE_BOOL,
+    TYPE_CHAR,
+    TYPE_U_CHAR,
+    TYPE_S_CHAR,
+    TYPE_SHORT,
+    TYPE_U_SHORT,
+    TYPE_INT,
+    TYPE_U_INT,
+    TYPE_LONG,
+    TYPE_U_LONG,
+    TYPE_LONG_LONG,
+    TYPE_U_LONG_LONG,
+    TYPE_FLOAT,
+    TYPE_DOUBLE,
+    TYPE_LONG_DOUBLE,
+    TYPE_FLOAT_COMPLEX,
+    TYPE_DOUBLE_COMPLEX,
+    TYPE_LONG_DOUBLE_COMPLEX,
+    TYPE_FLOAT_IMAGINARY,
+    TYPE_DOUBLE_IMAGINARY,
+    TYPE_LONG_DOUBLE_IMAGINARY,
+    TYPE_POINTER,
+    TYPE_ARRAY,
+    TYPE_FUNCTION,
+    TYPE_STRUCT,
+    TYPE_UNION,
+    TYPE_ENUM,
+} IR_TypeKind;
+struct IR_Type {
+    Token *token;
+    union {
+        void *basic_type;
+        IR_Type *pointer_type;
+        struct {
+            IR_Type *element_type;
+            uintmax_t length;
+        } array;
+        IR_FuncProto *func_type;
+        IR_StructUnion *struct_union_type;
+        IR_Enum *enum_type;
+    } type;
+    IR_TypeKind type_kind;
+    uintmax_t size;
+    uintmax_t align;
+    _Bool is_const;
+    _Bool is_volatile;
+    _Bool is_restrict;
+    _Bool is_atomic;
+};
+struct IR_FuncDef {
+    Token *token;
+    IR_FuncProto *proto;
+    IR_CompoundStatement *body;
+    List_IR_Symbol *locals;
+    List_IR_Symbol *labels;
+};
+struct IR_FuncProto {
+    Token *token;
+    string name;
+    List_IR_Param *params;
+    IR_Type *return_type;
+    _Bool is_variadic;
+    IR_Scope *scope;
+};
+struct IR_Decl {
+    Token *token;
+    IR_Symbol *symbol;
+    union {
+        List_IR_Initializer *initializer;
+        IR_FuncProto *func_proto;
+    } decl;
+    _Bool is_func_proto;
+};
+struct IR_ExternDecl {
+    Token *token;
+    union {
+        IR_FuncDef *func_def;
+        IR_FuncProto *func_proto;
+        IR_Decl *var_decl;
+    } decl;
+    _Bool is_func;
+    _Bool is_func_def;
+};
+struct IR_TU {
+    Token *token;
+    List_IR_ExternDecl *extern_decls;
+    IR_Scope *global_scope;
+    List_IR_Symbol *static_vars;
+    string filename;
+    int error_count;
+};
+typedef struct Semantic {
+    IR_TU *tu;
+    IR_FuncDef *func;
+    IR_Scope *scope;
+    IR_Statement *switch_stmt;
+    IR_Statement *loop_stmt;
+    IR_Statement *break_stmt;
+    int error_count;
+} Semantic;
+IR_TU *semantic_analyze(AST_TU *ast);
 void output_pp_tokens(string filename, List_ppToken *tokens);
 void print_pp_tokens(string filename, List_ppToken *tokens);
 void output_tokens(string filename, List_Token *tokens);
 void print_tokens(string filename, List_Token *tokens);
 void output_ast(string filename, AST_TU *tu);
 void print_ast(string filename, AST_TU *tu);
+void output_ir(string filename, IR_TU *tu);
+void print_ir(string filename, IR_TU *tu);
 typedef enum TokenType {
     TOKEN_IDENTIFIER,
     TOKEN_INT,
@@ -743,34 +1209,13 @@ typedef enum TokenType {
     TOKEN_SYNTAX_ERROR_CHAR,
     TOKEN_SYNTAX_ERROR_STRING,
 } TokenType;
-typedef enum NumberSuffix {
-    SUFFIX_NONE,
-    SUFFIX_U,
-    SUFFIX_UL,
-    SUFFIX_ULL,
-    SUFFIX_L,
-    SUFFIX_LL,
-    SUFFIX_F,
-    SUFFIX_LD,
-} NumberSuffix;
 typedef struct Token {
     TokenType type;
     string value;
     union {
-        struct {
-            char *data;
-            size_t length;
-        } str;
-        int character;
-        struct {
-            uintmax_t data;
-            NumberSuffix suffix;
-            _Bool is_decimal;
-        } integer;
-        struct {
-            long double data;
-            NumberSuffix suffix;
-        } floating;
+        StringLiteral str;
+        Integer integer;
+        Float floating;
     } literal;
     size_t line;
     size_t column;
@@ -1068,7 +1513,6 @@ static void output_primary_expression(FILE *out, AST_PrimaryExpression *node, si
 static void output_decl_stmt(FILE *out, AST_DeclStmt *node, size_t indent);
 static void output_statement(FILE *out, AST_Statement *node, size_t indent);
 static void output_struct_decl(FILE *out, AST_StructDecl *node, size_t indent);
-static void output_specifier_qualifier(FILE *out, AST_SpecifierQualifier *node, size_t indent);
 static void output_type_name(FILE *out, AST_TypeName *node, size_t indent);
 static void output_pointer(FILE *out, AST_Pointer *node, size_t indent);
 static void output_initializer_item(FILE *out, AST_InitializerItem *node, size_t indent);
@@ -2450,9 +2894,9 @@ static void output_struct_decl(FILE *out, AST_StructDecl *node, size_t indent) {
         } while (0);
         for (List *item__l = ((node->decl.general_struct_decl.spec_qual_list)); item__l != ((void *)0) && item__l->head != ((void *)0); item__l = ((void *)0))
             for (ListNode *item__n = item__l->head; item__n != ((void *)0); item__n = item__n->next)
-                for (AST_SpecifierQualifier *item = (AST_SpecifierQualifier *)item__n->data; item != ((void *)0); item = ((void *)0))
+                for (AST_DeclSpec *item = (AST_DeclSpec *)item__n->data; item != ((void *)0); item = ((void *)0))
                     do {
-                        output_specifier_qualifier(out, (item), indent + ((1) + 1));
+                        output_decl_spec(out, (item), indent + ((1) + 1));
                         fputs(",\n", out);
                     } while (0);
         do {
@@ -2503,55 +2947,6 @@ static void output_struct_decl(FILE *out, AST_StructDecl *node, size_t indent) {
         } while (0);
     } while (0);
 }
-static void output_specifier_qualifier(FILE *out, AST_SpecifierQualifier *node, size_t indent) {
-    do {
-        if (node != ((void *)0) && (node->is_type_spec)) {
-            output_type_spec(out, (node->spec.type_spec), indent);
-            return;
-        }
-    } while (0);
-    if (node == ((void *)0)) {
-        do {
-            for (size_t i = 0; i < (indent); ++i)
-                fputc('\t', out);
-            fputs("SpecifierQualifier"": null", out);
-        } while (0);
-        return;
-    }
-    do {
-        for (size_t i = 0; i < (indent); ++i)
-            fputc('\t', out);
-        fputs("SpecifierQualifier"": {\n", out);
-    } while (0);
-    Token *saved_token = parent_token;
-    if (node->token != parent_token) {
-        do {
-            for (size_t i = 0; i < (indent + 1); ++i)
-                fputc('\t', out);
-            fputs("token: ", out);
-        } while (0);
-        output_one_token(out, node->token);
-        fputs(",\n", out);
-    }
-    parent_token = node->token;
-    do {
-        do {
-            for (size_t i = 0; i < (indent + (1)); ++i)
-                fputc('\t', out);
-            fputs("type_qualifier"": ", out);
-        } while (0);
-        write_value(out, (node->spec.type_qualifier));
-        fputs(",\n", out);
-    } while (0);
-    do {
-        parent_token = saved_token;
-        do {
-            for (size_t i = 0; i < (indent); ++i)
-                fputc('\t', out);
-            fputs("}", out);
-        } while (0);
-    } while (0);
-}
 static void output_type_name(FILE *out, AST_TypeName *node, size_t indent) {
     if (node == ((void *)0)) {
         do {
@@ -2585,9 +2980,9 @@ static void output_type_name(FILE *out, AST_TypeName *node, size_t indent) {
         } while (0);
         for (List *item__l = ((node->spec_qual_list)); item__l != ((void *)0) && item__l->head != ((void *)0); item__l = ((void *)0))
             for (ListNode *item__n = item__l->head; item__n != ((void *)0); item__n = item__n->next)
-                for (AST_SpecifierQualifier *item = (AST_SpecifierQualifier *)item__n->data; item != ((void *)0); item = ((void *)0))
+                for (AST_DeclSpec *item = (AST_DeclSpec *)item__n->data; item != ((void *)0); item = ((void *)0))
                     do {
-                        output_specifier_qualifier(out, (item), indent + ((1) + 1));
+                        output_decl_spec(out, (item), indent + ((1) + 1));
                         fputs(",\n", out);
                     } while (0);
         do {
@@ -3100,9 +3495,9 @@ static void output_initializer_item(FILE *out, AST_InitializerItem *node, size_t
         for (ListNode *designator__n = designator__l->head; designator__n != ((void *)0); designator__n = designator__n->next)
             for (AST_Designator *designator = (AST_Designator *)designator__n->data; designator != ((void *)0); designator = ((void *)0)) {
                 if (open_ast_node(out, "Designator", (designator) == ((void *)0) ? ((void *)0) : (designator)->token, (designator) == ((void *)0), indent + (2))) {
-                    if (designator->is_constant_expr)
+                    if (designator->is_index)
                         do {
-                            output_conditional_expression(out, (designator->designator.constant_expr), indent + (3));
+                            output_conditional_expression(out, (designator->designator.index_expr), indent + (3));
                             fputs(",\n", out);
                         } while (0);
                     else
@@ -3112,7 +3507,7 @@ static void output_initializer_item(FILE *out, AST_InitializerItem *node, size_t
                                     fputc('\t', out);
                                 fputs("identifier"": ", out);
                             } while (0);
-                            output_one_token(out, (designator->designator.identifier));
+                            output_one_token(out, (designator->designator.member));
                             fputs(",\n", out);
                         } while (0);
                     do {
@@ -3820,18 +4215,6 @@ static void print_assignment_expression(FILE *out, AST_AssignmentExpression *nod
         print_assignment_expression(out, node->expr.binary.right);
     }
 }
-static void print_specifier_qualifier(FILE *out, AST_SpecifierQualifier *node, size_t indent) {
-    do {
-        if (node == ((void *)0)) {
-            fputs("// error ""SpecifierQualifier"": NULL\n", out);
-            return;
-        }
-    } while (0);
-    if (node->is_type_spec)
-        print_type_spec(out, node->spec.type_spec, indent);
-    else
-        fputs(node->spec.type_qualifier, out);
-}
 static void print_struct_decl(FILE *out, AST_StructDecl *node, size_t indent) {
     do {
         if (node == ((void *)0)) {
@@ -3844,10 +4227,10 @@ static void print_struct_decl(FILE *out, AST_StructDecl *node, size_t indent) {
     } else {
         for (List *spec__l = (node->decl.general_struct_decl.spec_qual_list); spec__l != ((void *)0) && spec__l->head != ((void *)0); spec__l = ((void *)0))
             for (ListNode *spec__n = spec__l->head; spec__n != ((void *)0); spec__n = spec__n->next)
-                for (AST_SpecifierQualifier *spec = (AST_SpecifierQualifier *)spec__n->data; spec != ((void *)0); spec = ((void *)0)) {
+                for (AST_DeclSpec *spec = (AST_DeclSpec *)spec__n->data; spec != ((void *)0); spec = ((void *)0)) {
                     if (spec__n != spec__l->head)
                         fputs(" ", out);
-                    print_specifier_qualifier(out, spec, indent);
+                    print_decl_spec(out, spec, indent);
                 }
         if (!((node->decl.general_struct_decl.struct_declarators) == ((void *)0) || (node->decl.general_struct_decl.struct_declarators)->head == ((void *)0))) {
             fputc(' ', out);
@@ -3946,10 +4329,10 @@ static void print_type_name(FILE *out, AST_TypeName *node) {
     } while (0);
     for (List *spec__l = (node->spec_qual_list); spec__l != ((void *)0) && spec__l->head != ((void *)0); spec__l = ((void *)0))
         for (ListNode *spec__n = spec__l->head; spec__n != ((void *)0); spec__n = spec__n->next)
-            for (AST_SpecifierQualifier *spec = (AST_SpecifierQualifier *)spec__n->data; spec != ((void *)0); spec = ((void *)0)) {
+            for (AST_DeclSpec *spec = (AST_DeclSpec *)spec__n->data; spec != ((void *)0); spec = ((void *)0)) {
                 if (spec__n != spec__l->head)
                     fputs(" ", out);
-                print_specifier_qualifier(out, spec, 0);
+                print_decl_spec(out, spec, 0);
             }
     AST_Declarator *decl = node->abs_declarator;
     if (decl != ((void *)0) && (decl->pointer != ((void *)0) || decl->direct_declarator != ((void *)0))) {
@@ -4079,12 +4462,12 @@ static void print_initializer_item(FILE *out, AST_InitializerItem *node) {
         for (List *designator__l = (node->designation); designator__l != ((void *)0) && designator__l->head != ((void *)0); designator__l = ((void *)0))
             for (ListNode *designator__n = designator__l->head; designator__n != ((void *)0); designator__n = designator__n->next)
                 for (AST_Designator *designator = (AST_Designator *)designator__n->data; designator != ((void *)0); designator = ((void *)0)) {
-                    if (designator->is_constant_expr) {
+                    if (designator->is_index) {
                         fputc('[', out);
-                        print_conditional_expression(out, designator->designator.constant_expr);
+                        print_conditional_expression(out, designator->designator.index_expr);
                         fputc(']', out);
                     } else {
-                        fprintf(out, ".%s", designator->designator.identifier->value);
+                        fprintf(out, ".%s", designator->designator.member->value);
                     }
                 }
         fputs(" = ", out);
@@ -4485,4 +4868,20 @@ void print_ast(string filename, AST_TU *tu) {
                 fputc('\n', out);
             }
     fclose(out);
+}
+void output_ir(string filename, IR_TU *tu) {
+    FILE *out = open_file(filename);
+    if (out == ((void *)0))
+        return;
+    if (tu == ((void *)0))
+        fputs("// error IR: NULL\n", out);
+    fputs("// TODO: output IR\n", out);
+}
+void print_ir(string filename, IR_TU *tu) {
+    FILE *out = open_file(filename);
+    if (out == ((void *)0))
+        return;
+    if (tu == ((void *)0))
+        fputs("// error IR: NULL\n", out);
+    fputs("// TODO: print IR\n", out);
 }

@@ -1,8 +1,17 @@
 typedef unsigned long long size_t;
+typedef long long ptrdiff_t;
 typedef struct {
     long long a;
     long double b;
 } max_align_t;
+typedef signed char int8_t;
+typedef unsigned char uint8_t;
+typedef short int16_t;
+typedef unsigned short uint16_t;
+typedef int int32_t;
+typedef unsigned int uint32_t;
+typedef long long int64_t;
+typedef unsigned long long uint64_t;
 typedef unsigned long long uintmax_t;
 typedef long long intmax_t;
 typedef void *va_list;
@@ -33,6 +42,8 @@ long double strtold(const char *str, char **end);
 size_t strlen(const char *str);
 int strcmp(const char *a, const char *b);
 int strncmp(const char *a, const char *b, size_t count);
+char *strchr(const char *str, int c);
+char *strpbrk(const char *str, const char *accept);
 int memcmp(const void *a, const void *b, size_t size);
 void *memcpy(void *dst, const void *src, size_t size);
 void *memmove(void *dst, const void *src, size_t size);
@@ -97,13 +108,22 @@ enum {
     LIST_TYPE_AST_Enumerator,
     LIST_TYPE_AST_InitializerItem,
     LIST_TYPE_AST_Designator,
-    LIST_TYPE_AST_SpecifierQualifier,
     LIST_TYPE_AST_StructDeclarator,
     LIST_TYPE_AST_DeclStmt,
     LIST_TYPE_AST_AssignmentExpression,
     LIST_TYPE_AST_GenericAssociation,
     LIST_TYPE_AST_TypeName,
     LIST_TYPE_AST_Symbol,
+    LIST_TYPE_IR_Symbol,
+    LIST_TYPE_IR_Initializer,
+    LIST_TYPE_IR_Statement,
+    LIST_TYPE_IR_Param,
+    LIST_TYPE_IR_ExternDecl,
+    LIST_TYPE_IR_EnumItem,
+    LIST_TYPE_IR_StructUnionDecl,
+    LIST_TYPE_IR_Decl,
+    LIST_TYPE_IR_Expression,
+    LIST_TYPE_IR_Type,
 };
 typedef struct Token Token;
 typedef struct ppToken ppToken;
@@ -117,7 +137,6 @@ typedef struct AST_StructDecl AST_StructDecl;
 typedef struct AST_Enumerator AST_Enumerator;
 typedef struct AST_InitializerItem AST_InitializerItem;
 typedef struct AST_Designator AST_Designator;
-typedef struct AST_SpecifierQualifier AST_SpecifierQualifier;
 typedef struct AST_StructDeclarator AST_StructDeclarator;
 typedef struct AST_DeclStmt AST_DeclStmt;
 typedef struct AST_AssignmentExpression AST_AssignmentExpression;
@@ -125,6 +144,16 @@ typedef struct AST_GenericAssociation AST_GenericAssociation;
 typedef struct AST_TypeName AST_TypeName;
 typedef struct AST_Scope AST_Scope;
 typedef struct AST_Symbol AST_Symbol;
+typedef struct IR_Symbol IR_Symbol;
+typedef struct IR_Initializer IR_Initializer;
+typedef struct IR_Statement IR_Statement;
+typedef struct IR_Param IR_Param;
+typedef struct IR_ExternDecl IR_ExternDecl;
+typedef struct IR_EnumItem IR_EnumItem;
+typedef struct IR_StructUnionDecl IR_StructUnionDecl;
+typedef struct IR_Decl IR_Decl;
+typedef struct IR_Expression IR_Expression;
+typedef struct IR_Type IR_Type;
 typedef List *List_string;
 typedef List List_ppToken;
 typedef List List_ppMacro;
@@ -139,32 +168,22 @@ typedef List List_AST_StructDecl;
 typedef List List_AST_Enumerator;
 typedef List List_AST_InitializerItem;
 typedef List List_AST_Designator;
-typedef List List_AST_SpecifierQualifier;
 typedef List List_AST_StructDeclarator;
 typedef List List_AST_DeclStmt;
 typedef List List_AST_AssignmentExpression;
 typedef List List_AST_GenericAssociation;
 typedef List List_AST_TypeName;
 typedef List List_AST_Symbol;
-typedef enum EscapeResult {
-    ESC_OK,
-    ESC_UNKNOWN,
-    ESC_NO_HEX_DIGITS,
-    ESC_HEX_OUT_OF_RANGE,
-    ESC_OCT_OUT_OF_RANGE,
-    ESC_UNSUPPORTED,
-} EscapeResult;
-typedef struct IntLiteral {
-    uintmax_t value;
-    unsigned int base;
-    size_t digits_start;
-    size_t digits_end;
-    _Bool overflow;
-} IntLiteral;
-int hex_digit_value(char c);
-IntLiteral parse_int_digits(const char *s);
-EscapeResult decode_literal_char(const char *s, size_t *pos, unsigned int *value);
-const char *escape_message(EscapeResult result);
+typedef List List_IR_Symbol;
+typedef List List_IR_Initializer;
+typedef List List_IR_Statement;
+typedef List List_IR_Param;
+typedef List List_IR_ExternDecl;
+typedef List List_IR_EnumItem;
+typedef List List_IR_StructUnionDecl;
+typedef List List_IR_Decl;
+typedef List List_IR_Expression;
+typedef List List_IR_Type;
 extern string keywordList[44];
 extern string KEYWORD_ALIGNAS;
 extern string KEYWORD_ALIGNOF;
@@ -488,7 +507,7 @@ void *list_pop_front(List *self, int type_id) {
     if (((self) == ((void *)0) || (self)->head == ((void *)0)))
         return ((void *)0);
     if (self->type_id != type_id) {
-        fprintf(stderr, "[lib Error at <list_pop>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
+        fprintf(stderr, "[lib Error] at <list_pop_front>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
         return ((void *)0);
     }
     void *data = self->head->data;
@@ -501,7 +520,7 @@ void *list_pop_back(List *self, int type_id) {
     if (((self) == ((void *)0) || (self)->head == ((void *)0)))
         return ((void *)0);
     if (self->type_id != type_id) {
-        fprintf(stderr, "[lib Error at <list_pop_back>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
+        fprintf(stderr, "[lib Error] at <list_pop_back>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
         return ((void *)0);
     }
     void *data = self->tail->data;
@@ -522,7 +541,7 @@ void *list_peek_front(List *self, int type_id) {
     if (((self) == ((void *)0) || (self)->head == ((void *)0)))
         return ((void *)0);
     if (self->type_id != type_id) {
-        fprintf(stderr, "[lib Error at <list_peek_front>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
+        fprintf(stderr, "[lib Error] at <list_peek_front>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
         return ((void *)0);
     }
     return self->head->data;
@@ -531,142 +550,10 @@ void *list_peek_back(List *self, int type_id) {
     if (((self) == ((void *)0) || (self)->head == ((void *)0)))
         return ((void *)0);
     if (self->type_id != type_id) {
-        fprintf(stderr, "[lib Error at <list_peek_back>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
+        fprintf(stderr, "[lib Error] at <list_peek_back>: type mismatch: list has %d, got %d\n", self->type_id, type_id);
         return ((void *)0);
     }
     return self->tail->data;
-}
-int hex_digit_value(char c) {
-    if (c >= '0' && c <= '9')
-        return c - '0';
-    if (c >= 'a' && c <= 'f')
-        return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F')
-        return c - 'A' + 10;
-    return -1;
-}
-IntLiteral parse_int_digits(const char *s) {
-    IntLiteral result = { .base = 10 };
-    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
-        result.base = 16;
-        result.digits_start = 2;
-    } else if (s[0] == '0' && (s[1] == 'b' || s[1] == 'B')) {
-        result.base = 2;
-        result.digits_start = 2;
-    } else if (s[0] == '0') {
-        result.base = 8;
-    }
-    size_t i = result.digits_start;
-    for (;; ++i) {
-        int d = hex_digit_value(s[i]);
-        if (d < 0 || (unsigned int)d >= result.base)
-            break;
-        if (result.value > (18446744073709551615ULL - (uintmax_t)d) / result.base)
-            result.overflow = 1;
-        result.value = result.value * result.base + (uintmax_t)d;
-    }
-    result.digits_end = i;
-    return result;
-}
-EscapeResult decode_literal_char(const char *s, size_t *pos, unsigned int *value) {
-    if (s[*pos] != '\\') {
-        *value = (unsigned char)s[(*pos)++];
-        return ESC_OK;
-    }
-    ++*pos;
-    *value = 0;
-    char c = s[*pos];
-    if (c == '\0')
-        return ESC_UNKNOWN;
-    ++*pos;
-    switch (c) {
-    case 'a':
-        *value = 7;
-        return ESC_OK;
-    case 'b':
-        *value = 8;
-        return ESC_OK;
-    case 'f':
-        *value = 12;
-        return ESC_OK;
-    case 'n':
-        *value = 10;
-        return ESC_OK;
-    case 'r':
-        *value = 13;
-        return ESC_OK;
-    case 't':
-        *value = 9;
-        return ESC_OK;
-    case 'v':
-        *value = 11;
-        return ESC_OK;
-    case 'e':
-    case 'E':
-        *value = 27;
-        return ESC_OK;
-    case '(':
-    case '{':
-    case '[':
-    case '%':
-    case '\\':
-    case '\'':
-    case '"':
-    case '?':
-        *value = (unsigned char)c;
-        return ESC_OK;
-    case 'u':
-    case 'U':
-        return ESC_UNSUPPORTED;
-    case 'x':
-        {
-            if (hex_digit_value(s[*pos]) < 0)
-                return ESC_NO_HEX_DIGITS;
-            _Bool out_of_range = 0;
-            unsigned int v = 0;
-            while (hex_digit_value(s[*pos]) >= 0) {
-                v = v * 16 + (unsigned int)hex_digit_value(s[*pos]);
-                if (v > 255) {
-                    out_of_range = 1;
-                    v &= 255;
-                }
-                ++*pos;
-            }
-            *value = v;
-            return out_of_range ? ESC_HEX_OUT_OF_RANGE : ESC_OK;
-        }
-    default:
-        {
-            if (c < '0' || c > '7') {
-                *value = (unsigned char)c;
-                return ESC_UNKNOWN;
-            }
-            unsigned int v = (unsigned int)(c - '0');
-            for (int i = 0; i < 2 && s[*pos] >= '0' && s[*pos] <= '7'; ++i) {
-                v = v * 8 + (unsigned int)(s[*pos] - '0');
-                ++*pos;
-            }
-            *value = v & 255;
-            return v > 255 ? ESC_OCT_OUT_OF_RANGE : ESC_OK;
-        }
-    }
-}
-const char *escape_message(EscapeResult result) {
-    switch (result) {
-    case ESC_UNKNOWN:
-        return "Unknown escape sequence";
-    case ESC_NO_HEX_DIGITS:
-        return "\\x used with no following hex digits";
-    case ESC_HEX_OUT_OF_RANGE:
-        return "Hex escape sequence out of range";
-    case ESC_OCT_OUT_OF_RANGE:
-        return "Octal escape sequence out of range";
-    case ESC_UNSUPPORTED:
-        return "Universal character name is not supported";
-    case ESC_OK:
-    default:
-        return ((void *)0);
-    }
 }
 static const char *keywordStrings[44] = { "_Alignas", "_Alignof", "_Atomic", "_Bool", "_Complex", "_Generic", "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local", "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register", "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void", "volatile", "while" };
 string keywordList[44] = { 0 };

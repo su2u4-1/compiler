@@ -1,8 +1,17 @@
 typedef unsigned long long size_t;
+typedef long long ptrdiff_t;
 typedef struct {
     long long a;
     long double b;
 } max_align_t;
+typedef signed char int8_t;
+typedef unsigned char uint8_t;
+typedef short int16_t;
+typedef unsigned short uint16_t;
+typedef int int32_t;
+typedef unsigned int uint32_t;
+typedef long long int64_t;
+typedef unsigned long long uint64_t;
 typedef unsigned long long uintmax_t;
 typedef long long intmax_t;
 typedef void *va_list;
@@ -33,6 +42,8 @@ long double strtold(const char *str, char **end);
 size_t strlen(const char *str);
 int strcmp(const char *a, const char *b);
 int strncmp(const char *a, const char *b, size_t count);
+char *strchr(const char *str, int c);
+char *strpbrk(const char *str, const char *accept);
 int memcmp(const void *a, const void *b, size_t size);
 void *memcpy(void *dst, const void *src, size_t size);
 void *memmove(void *dst, const void *src, size_t size);
@@ -97,13 +108,22 @@ enum {
     LIST_TYPE_AST_Enumerator,
     LIST_TYPE_AST_InitializerItem,
     LIST_TYPE_AST_Designator,
-    LIST_TYPE_AST_SpecifierQualifier,
     LIST_TYPE_AST_StructDeclarator,
     LIST_TYPE_AST_DeclStmt,
     LIST_TYPE_AST_AssignmentExpression,
     LIST_TYPE_AST_GenericAssociation,
     LIST_TYPE_AST_TypeName,
     LIST_TYPE_AST_Symbol,
+    LIST_TYPE_IR_Symbol,
+    LIST_TYPE_IR_Initializer,
+    LIST_TYPE_IR_Statement,
+    LIST_TYPE_IR_Param,
+    LIST_TYPE_IR_ExternDecl,
+    LIST_TYPE_IR_EnumItem,
+    LIST_TYPE_IR_StructUnionDecl,
+    LIST_TYPE_IR_Decl,
+    LIST_TYPE_IR_Expression,
+    LIST_TYPE_IR_Type,
 };
 typedef struct Token Token;
 typedef struct ppToken ppToken;
@@ -117,7 +137,6 @@ typedef struct AST_StructDecl AST_StructDecl;
 typedef struct AST_Enumerator AST_Enumerator;
 typedef struct AST_InitializerItem AST_InitializerItem;
 typedef struct AST_Designator AST_Designator;
-typedef struct AST_SpecifierQualifier AST_SpecifierQualifier;
 typedef struct AST_StructDeclarator AST_StructDeclarator;
 typedef struct AST_DeclStmt AST_DeclStmt;
 typedef struct AST_AssignmentExpression AST_AssignmentExpression;
@@ -125,6 +144,16 @@ typedef struct AST_GenericAssociation AST_GenericAssociation;
 typedef struct AST_TypeName AST_TypeName;
 typedef struct AST_Scope AST_Scope;
 typedef struct AST_Symbol AST_Symbol;
+typedef struct IR_Symbol IR_Symbol;
+typedef struct IR_Initializer IR_Initializer;
+typedef struct IR_Statement IR_Statement;
+typedef struct IR_Param IR_Param;
+typedef struct IR_ExternDecl IR_ExternDecl;
+typedef struct IR_EnumItem IR_EnumItem;
+typedef struct IR_StructUnionDecl IR_StructUnionDecl;
+typedef struct IR_Decl IR_Decl;
+typedef struct IR_Expression IR_Expression;
+typedef struct IR_Type IR_Type;
 typedef List *List_string;
 typedef List List_ppToken;
 typedef List List_ppMacro;
@@ -139,32 +168,22 @@ typedef List List_AST_StructDecl;
 typedef List List_AST_Enumerator;
 typedef List List_AST_InitializerItem;
 typedef List List_AST_Designator;
-typedef List List_AST_SpecifierQualifier;
 typedef List List_AST_StructDeclarator;
 typedef List List_AST_DeclStmt;
 typedef List List_AST_AssignmentExpression;
 typedef List List_AST_GenericAssociation;
 typedef List List_AST_TypeName;
 typedef List List_AST_Symbol;
-typedef enum EscapeResult {
-    ESC_OK,
-    ESC_UNKNOWN,
-    ESC_NO_HEX_DIGITS,
-    ESC_HEX_OUT_OF_RANGE,
-    ESC_OCT_OUT_OF_RANGE,
-    ESC_UNSUPPORTED,
-} EscapeResult;
-typedef struct IntLiteral {
-    uintmax_t value;
-    unsigned int base;
-    size_t digits_start;
-    size_t digits_end;
-    _Bool overflow;
-} IntLiteral;
-int hex_digit_value(char c);
-IntLiteral parse_int_digits(const char *s);
-EscapeResult decode_literal_char(const char *s, size_t *pos, unsigned int *value);
-const char *escape_message(EscapeResult result);
+typedef List List_IR_Symbol;
+typedef List List_IR_Initializer;
+typedef List List_IR_Statement;
+typedef List List_IR_Param;
+typedef List List_IR_ExternDecl;
+typedef List List_IR_EnumItem;
+typedef List List_IR_StructUnionDecl;
+typedef List List_IR_Decl;
+typedef List List_IR_Expression;
+typedef List List_IR_Type;
 extern string keywordList[44];
 extern string KEYWORD_ALIGNAS;
 extern string KEYWORD_ALIGNOF;
@@ -280,6 +299,131 @@ extern string P_STDC_;
 extern string P_STDC_VERSION_;
 extern string P_STDC_HOSTED_;
 extern string P_PRAGMA_;
+int hex_digit_value(char c);
+typedef enum {
+    TV_OK,
+    TV_OVERFLOW,
+    TV_DIV_BY_ZERO,
+    TV_SHIFT_NEGATIVE,
+    TV_SHIFT_TOO_LARGE,
+    TV_FLOAT_OUT_OF_RANGE,
+    TV_FLOAT_UNDERFLOW,
+    TV_INVALID_LITERAL,
+    TV_LITERAL_FORCED_UNSIGNED,
+} TVStatus;
+typedef enum {
+    TV_LESS,
+    TV_EQUAL,
+    TV_GREATER,
+    TV_UNORDERED,
+} TVCompare;
+typedef enum FloatSourceType {
+    SOURCE_TYPE_FLOAT,
+    SOURCE_TYPE_DOUBLE,
+    SOURCE_TYPE_LONG_DOUBLE,
+} FloatSourceType;
+typedef enum IntegerSourceType {
+    SOURCE_TYPE_CHAR,
+    SOURCE_TYPE_SIGNED_CHAR,
+    SOURCE_TYPE_UNSIGNED_CHAR,
+    SOURCE_TYPE_SHORT,
+    SOURCE_TYPE_UNSIGNED_SHORT,
+    SOURCE_TYPE_INT,
+    SOURCE_TYPE_UNSIGNED_INT,
+    SOURCE_TYPE_LONG,
+    SOURCE_TYPE_UNSIGNED_LONG,
+    SOURCE_TYPE_LONG_LONG,
+    SOURCE_TYPE_UNSIGNED_LONG_LONG,
+} IntegerSourceType;
+typedef struct Float {
+    uint64_t lo, hi;
+    enum {
+        FLOAT_KIND_32,
+        FLOAT_KIND_64,
+        FLOAT_KIND_80,
+        FLOAT_KIND_128,
+    } kind;
+    enum {
+        TV_FLOAT_NAN,
+        TV_FLOAT_INF,
+        TV_FLOAT_NORMAL,
+    } flag;
+    FloatSourceType source_type;
+    uint16_t exp;
+    _Bool sign;
+} Float;
+typedef struct Integer {
+    uint64_t value;
+    uint8_t count_of_bits;
+    IntegerSourceType source_type;
+    _Bool is_unsigned;
+} Integer;
+Integer uintmax_to_integer(uintmax_t v, uint8_t count_of_bits, TVStatus *status);
+Integer intmax_to_integer(intmax_t v, uint8_t count_of_bits, TVStatus *status);
+uintmax_t integer_to_uintmax(Integer v, TVStatus *status);
+intmax_t integer_to_intmax(Integer v, TVStatus *status);
+Float long_double_to_float(long double v, uint8_t count_of_bits, TVStatus *status);
+long double float_to_long_double(Float a, TVStatus *status);
+Integer integer_add(Integer a, Integer b, TVStatus *status);
+Integer integer_sub(Integer a, Integer b, TVStatus *status);
+Integer integer_mul(Integer a, Integer b, TVStatus *status);
+Integer integer_div(Integer a, Integer b, TVStatus *status);
+Integer integer_mod(Integer a, Integer b, TVStatus *status);
+Integer integer_neg(Integer a, TVStatus *status);
+Integer integer_and(Integer a, Integer b);
+Integer integer_or(Integer a, Integer b);
+Integer integer_xor(Integer a, Integer b);
+Integer integer_not(Integer a);
+Integer integer_shl(Integer a, Integer b, TVStatus *status);
+Integer integer_shr(Integer a, Integer b, TVStatus *status);
+TVCompare integer_cmp(Integer a, Integer b);
+_Bool integer_is_zero(Integer a);
+Integer integer_cast(Integer a, uint8_t count_of_bits, _Bool is_unsigned);
+Float float_addsub(Float a, Float b, _Bool subtract);
+Float float_mul(Float a, Float b);
+Float float_div(Float a, Float b);
+Float float_neg(Float a);
+TVCompare float_cmp(Float a, Float b);
+_Bool float_is_zero(Float a);
+Float float_cast(Float a, uint8_t count_of_bits);
+Float integer_to_float(Integer a, uint8_t count_of_bits);
+Integer float_to_integer(Float a, uint8_t count_of_bits, _Bool is_unsigned, TVStatus *status);
+Integer parse_literal_to_integer(const char *s, TVStatus *status);
+Float parse_literal_to_float(const char *s, TVStatus *status);
+typedef enum StringCharEscapeResult {
+    ESC_OK,
+    ESC_UNKNOWN,
+    ESC_NON_STANDARD,
+    ESC_NO_HEX_DIGITS,
+    ESC_HEX_OUT_OF_RANGE,
+    ESC_OCT_OUT_OF_RANGE,
+    ESC_UCN_INCOMPLETE,
+    ESC_UCN_INVALID,
+    ESC_UCN_UNSUPPORTED,
+    LITERAL_NOT_TERMINATED,
+    CHAR_EMPTY,
+    CHAR_MULTI,
+    CHAR_TOO_LONG,
+} StringCharEscapeResult;
+typedef struct StringLiteral {
+    const char *data;
+    size_t length;
+} StringLiteral;
+typedef enum Charset {
+    CHARSET_ASCII,
+    CHARSET_UTF8,
+    CHARSET_UTF16,
+    CHARSET_UTF32,
+} Charset;
+typedef struct CharLiteral {
+    uint32_t value;
+    _Bool is_raw;
+} CharLiteral;
+CharLiteral read_source_char(const char *s, size_t *pos, StringCharEscapeResult *result);
+size_t encode_literal_char(CharLiteral c, unsigned char out[4]);
+int decode_char_literal(const char *s, _Bool *has_error, void report_error(StringCharEscapeResult result, size_t pos, void *ctx), void *ctx);
+StringLiteral decode_string_literal(const char *s, void report_error(StringCharEscapeResult result, size_t pos, void *ctx), void *ctx);
+const char *escape_message(StringCharEscapeResult result);
 typedef enum TokenType {
     TOKEN_IDENTIFIER,
     TOKEN_INT,
@@ -294,34 +438,13 @@ typedef enum TokenType {
     TOKEN_SYNTAX_ERROR_CHAR,
     TOKEN_SYNTAX_ERROR_STRING,
 } TokenType;
-typedef enum NumberSuffix {
-    SUFFIX_NONE,
-    SUFFIX_U,
-    SUFFIX_UL,
-    SUFFIX_ULL,
-    SUFFIX_L,
-    SUFFIX_LL,
-    SUFFIX_F,
-    SUFFIX_LD,
-} NumberSuffix;
 typedef struct Token {
     TokenType type;
     string value;
     union {
-        struct {
-            char *data;
-            size_t length;
-        } str;
-        int character;
-        struct {
-            uintmax_t data;
-            NumberSuffix suffix;
-            _Bool is_decimal;
-        } integer;
-        struct {
-            long double data;
-            NumberSuffix suffix;
-        } floating;
+        StringLiteral str;
+        Integer integer;
+        Float floating;
     } literal;
     size_t line;
     size_t column;
@@ -330,7 +453,6 @@ typedef struct Token {
     _Bool at_line_start;
 } Token;
 List_Token *pp_to_tokens(List_ppToken *pp_tokens);
-int isinf(double x);
 typedef enum ppTokenType {
     PP_IDENTIFIER,
     PP_NUMBER,
@@ -424,294 +546,75 @@ static Token *create_token(TokenType type, ppToken *t) {
     return token;
 }
 static Token *int_token(ppToken *t) {
-    string s = t->value;
-    IntLiteral literal = parse_int_digits(s);
-    size_t i = literal.digits_end;
-    _Bool is_unsigned = 0;
-    size_t long_count = 0;
-    for (; s[i] != '\0'; ++i) {
-        if (s[i] == 'u' || s[i] == 'U')
-            is_unsigned = 1;
-        else
-            long_count++;
-    }
-    if (literal.overflow)
+    TVStatus status;
+    Integer literal = parse_literal_to_integer(t->value, &status);
+    if (status == TV_OVERFLOW)
         fprintf(stderr, "[Syntax Warning] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Integer constant is too large");
-    else if (literal.base == 10 && !is_unsigned && literal.value > (uintmax_t)9223372036854775807LL)
-        fprintf(stderr, "[Syntax Warning] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Integer constant is so large that it is unsigned");
+    else if (status == TV_LITERAL_FORCED_UNSIGNED)
+        fprintf(stderr, "[Syntax Warning] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Integer constant is forced to be unsigned");
+    else if (status == TV_INVALID_LITERAL) {
+        fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Invalid integer constant");
+        return create_token(TOKEN_SYNTAX_ERROR_NUMBER, t);
+    } else if (status != TV_OK)
+        ((void)(0));
     Token *token = create_token(TOKEN_INT, t);
-    token->literal.integer.data = literal.value;
-    if (is_unsigned)
-        token->literal.integer.suffix = long_count == 0 ? SUFFIX_U : (long_count == 1 ? SUFFIX_UL : SUFFIX_ULL);
-    else
-        token->literal.integer.suffix = long_count == 0 ? SUFFIX_NONE : (long_count == 1 ? SUFFIX_L : SUFFIX_LL);
-    token->literal.integer.is_decimal = literal.base == 10;
+    token->literal.integer = literal;
     return token;
 }
-static _Bool has_nonzero_digit(string s) {
-    _Bool is_hex = s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
-    for (size_t i = is_hex ? 2 : 0; s[i] != '\0'; ++i) {
-        if (is_hex ? (s[i] == 'p' || s[i] == 'P') : (s[i] == 'e' || s[i] == 'E'))
-            break;
-        if (is_hex ? hex_digit_value(s[i]) > 0 : (s[i] >= '1' && s[i] <= '9'))
-            return 1;
-    }
-    return 0;
-}
 static Token *float_token(ppToken *t) {
-    string s = t->value;
-    char last = s[strlen(s) - 1];
-    NumberSuffix suffix = SUFFIX_NONE;
-    long double value;
-    if (last == 'f' || last == 'F') {
-        suffix = SUFFIX_F;
-        value = (long double)strtof(s, ((void *)0));
-    } else if (last == 'l' || last == 'L') {
-        suffix = SUFFIX_LD;
-        value = strtold(s, ((void *)0));
-    } else {
-        value = (long double)strtod(s, ((void *)0));
-    }
-    if (isinf(value))
-        fprintf(stderr, "[Syntax Warning] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Floating constant exceeds the range of its type");
-    else if (value <= 0 && has_nonzero_digit(s))
-        fprintf(stderr, "[Syntax Warning] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Floating constant truncated to zero");
+    TVStatus status;
+    Float literal = parse_literal_to_float(t->value, &status);
+    if (status == TV_FLOAT_OUT_OF_RANGE)
+        fprintf(stderr, "[Syntax Warning] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Floating constant is out of range");
+    else if (status == TV_FLOAT_UNDERFLOW)
+        fprintf(stderr, "[Syntax Warning] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Floating constant is too small and underflows to zero");
+    else if (status == TV_INVALID_LITERAL) {
+        fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Invalid floating constant");
+        return create_token(TOKEN_SYNTAX_ERROR_NUMBER, t);
+    } else if (status != TV_OK)
+        ((void)(0));
     Token *token = create_token(TOKEN_FLOAT, t);
-    token->literal.floating.data = value;
-    token->literal.floating.suffix = suffix;
+    token->literal.floating = literal;
     return token;
 }
 static Token *number_token(ppToken *t) {
-    _Bool is_float = 0;
-    _Bool is_hex = 0;
-    _Bool error = 0;
-    size_t i = 0;
     string C = t->value;
-    if (((C[0]) >= '0' && (C[0]) <= '9') && C[0] != '0') {
-        i = 1;
-        while (((C[i]) >= '0' && (C[i]) <= '9'))
-            i++;
-        if (C[i] == '.') {
-            is_float = 1;
-            i++;
-            while (((C[i]) >= '0' && (C[i]) <= '9'))
-                i++;
-        }
-    } else if (C[0] == '0') {
-        if (C[1] == 'x' || C[1] == 'X') {
-            is_hex = 1;
-            i = 2;
-            size_t t0 = 0;
-            while (hex_digit_value(C[i]) >= 0) {
-                i++;
-                t0++;
-            }
-            if (C[i] == '.') {
-                is_float = 1;
-                i++;
-                size_t t1 = 0;
-                while (hex_digit_value(C[i]) >= 0) {
-                    i++;
-                    t1++;
-                }
-                if (t0 == 0 && t1 == 0) {
-                    if (!error)
-                        fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Invalid number format, hex number must have at least one digit");
-                    error = 1;
-                }
-            } else if (t0 == 0) {
-                if (!error)
-                    fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Invalid number format, hex number must have at least one digit");
-                error = 1;
-            }
-        } else if (C[1] == 'b' || C[1] == 'B') {
-            i = 2;
-            size_t t0 = 0;
-            while (C[i] == '0' || C[i] == '1') {
-                i++;
-                t0++;
-            }
-            if ((((C[i]) >= '0' && (C[i]) <= '9') && C[i] != '0' && C[i] != '1') || C[i] == '.' || C[i] == 'e' || C[i] == 'E' || C[i] == 'p' || C[i] == 'P') {
-                if (!error)
-                    fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Invalid number format, binary number can only contain 0 and 1");
-                error = 1;
-            }
-            if (t0 == 0) {
-                if (!error)
-                    fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Invalid number format, binary number must have at least one digit");
-                error = 1;
-            }
-        } else if (C[1] == '.') {
-            is_float = 1;
-            i = 2;
-            while (((C[i]) >= '0' && (C[i]) <= '9'))
-                i++;
-        } else {
-            i = 1;
-            while (((C[i]) >= '0' && (C[i]) <= '9'))
-                i++;
-            if (C[i] == '.') {
-                is_float = 1;
-                i++;
-                while (((C[i]) >= '0' && (C[i]) <= '9'))
-                    i++;
-            } else if (C[i] == 'e' || C[i] == 'E') {
-                is_float = 1;
-            } else {
-                for (size_t k = 0; k < i; k++) {
-                    if (C[k] == '8' || C[k] == '9') {
-                        if (!error)
-                            fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Invalid number format, octal number can only contain digits 0-7");
-                        error = 1;
-                        break;
-                    }
-                }
-            }
-        }
-    } else if (C[0] == '.') {
-        is_float = 1;
-        i = 1;
-        size_t t1 = 0;
-        while (((C[i]) >= '0' && (C[i]) <= '9')) {
-            i++;
-            t1++;
-        }
-        if (t1 == 0) {
-            if (!error)
-                fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Invalid number format, float number must have at least one digit after decimal point");
-            error = 1;
-        }
-    }
-    if (is_float && is_hex && C[i] != 'p' && C[i] != 'P') {
-        if (!error)
-            fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Invalid number format, hex float number must have 'p' or 'P' exponent");
-        error = 1;
-    }
-    if (C[i] == 'p' || C[i] == 'P' || C[i] == 'e' || C[i] == 'E') {
-        char ec = C[i];
-        if (is_hex && ec != 'p' && ec != 'P') {
-            if (!error)
-                fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Invalid number format, hex float number must have 'p' or 'P' exponent");
-            error = 1;
-        }
-        if (!is_hex && (ec == 'p' || ec == 'P')) {
-            if (!error)
-                fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Invalid number format, decimal float number must have 'e' or 'E' exponent");
-            error = 1;
-        }
-        is_float = 1;
-        i++;
-        if (C[i] == '+' || C[i] == '-')
-            i++;
-        size_t t1 = 0;
-        while (((C[i]) >= '0' && (C[i]) <= '9')) {
-            i++;
-            t1++;
-        }
-        if (t1 == 0) {
-            if (!error)
-                fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Invalid number format, exponent must have at least one digit");
-            error = 1;
-        }
-    }
-    if (is_float) {
-        if (C[i] == 'f' || C[i] == 'F')
-            i++;
-        else if (C[i] == 'l' || C[i] == 'L')
-            i++;
-    } else {
-        if (C[i] == 'u' || C[i] == 'U') {
-            i++;
-            if (C[i] == 'l' || C[i] == 'L') {
-                i++;
-                if (C[i - 1] == C[i])
-                    i++;
-            }
-        } else if (C[i] == 'l' || C[i] == 'L') {
-            i++;
-            if (C[i - 1] == C[i])
-                i++;
-            if (C[i] == 'u' || C[i] == 'U')
-                i++;
-        }
-    }
-    if (C[i] != '\0') {
-        if (!error)
-            fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Invalid number format");
-        error = 1;
-    }
-    if (error)
-        return create_token(TOKEN_SYNTAX_ERROR_NUMBER, t);
-    else if (is_float)
+    if (strchr(C, '.') != ((void *)0) || strpbrk(C, (C[0] == '0' && (C[1] == 'x' || C[1] == 'X')) ? "pP" : "eE") != ((void *)0))
         return float_token(t);
-    else
-        return int_token(t);
+    return int_token(t);
 }
-static _Bool report_escape(ppToken *t, EscapeResult result, size_t offset) {
+static void report_escape(StringCharEscapeResult result, size_t pos, void *ctx) {
+    ppToken *t = (ppToken *)ctx;
     if (result == ESC_OK)
-        return 1;
-    if (result == ESC_NO_HEX_DIGITS || result == ESC_UNSUPPORTED) {
-        fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + offset, escape_message(result));
-        return 0;
-    }
-    fprintf(stderr, "[Syntax Warning] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + offset, escape_message(result));
-    return 1;
+        return;
+    if (((result) == ESC_NO_HEX_DIGITS || (result) == ESC_UCN_INCOMPLETE || (result) == ESC_UCN_INVALID || (result) == LITERAL_NOT_TERMINATED || (result) == CHAR_EMPTY))
+        fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + pos, escape_message(result));
+    else
+        fprintf(stderr, "[Syntax Warning] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + pos, escape_message(result));
 }
 static Token *char_token(ppToken *t) {
-    size_t end = strlen(t->value) - 1;
-    ((void)(end >= 1 && t->value[0] == '\'' && t->value[end] == '\''));
-    size_t i = 1;
-    size_t count = 0;
-    unsigned int acc = 0;
-    while (i < end) {
-        size_t start = i;
-        unsigned int c;
-        if (!report_escape(t, decode_literal_char(t->value, &i, &c), start))
-            return create_token(TOKEN_SYNTAX_ERROR_CHAR, t);
-        acc = (acc << 8) | c;
-        count++;
-    }
-    if (count == 0) {
-        fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Empty character constant");
+    _Bool has_error = 0;
+    int literal = decode_char_literal(t->value, &has_error, report_escape, (void *)t);
+    if (has_error)
         return create_token(TOKEN_SYNTAX_ERROR_CHAR, t);
-    }
-    if (count > 1) {
-        fprintf(stderr, "[Syntax Warning] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "Multi-character character constant");
-        if (count > 4)
-            fprintf(stderr, "[Syntax Warning] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + 0, "character constant too long");
-    }
     Token *token = create_token(TOKEN_CHAR, t);
-    token->literal.character = count == 1 ? (int)(char)acc : (int)acc;
+    token->literal.integer = intmax_to_integer(literal, sizeof(int) * 8, ((void *)0));
     return token;
 }
 static Token *string_token(ppToken *t) {
-    size_t end = strlen(t->value) - 1;
-    ((void)(end >= 1 && t->value[0] == '"' && t->value[end] == '"'));
-    char *data = (char *)alloc_memory(end - 1, 0);
-    size_t length = 0;
-    size_t i = 1;
-    while (i < end) {
-        if (t->value[i] == '\\' && i + 1 == end) {
-            fprintf(stderr, "[Syntax Error] at %s:%zu:%zu: %s\n", t->filename, t->line + 0, t->column + i, "Invalid string literal, ends with a lone '\\'");
-            return create_token(TOKEN_SYNTAX_ERROR_STRING, t);
-        }
-        size_t start = i;
-        unsigned int c;
-        if (!report_escape(t, decode_literal_char(t->value, &i, &c), start))
-            return create_token(TOKEN_SYNTAX_ERROR_STRING, t);
-        data[length++] = (char)c;
-    }
+    StringLiteral literal = decode_string_literal(t->value, report_escape, (void *)t);
+    if (literal.data == ((void *)0) && literal.length == 0)
+        return create_token(TOKEN_SYNTAX_ERROR_STRING, t);
     Token *token = create_token(TOKEN_STRING, t);
-    token->literal.str.data = data;
-    token->literal.str.length = length;
+    token->literal.str = literal;
     return token;
 }
 static List_Token *splice_adjacent_string(List_Token *tokens) {
-    List_Token *result = list_create(_Generic((Token *)0, string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_SpecifierQualifier *: LIST_TYPE_AST_SpecifierQualifier, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol));
+    List_Token *result = list_create(_Generic((Token *)0, string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol, IR_Symbol *: LIST_TYPE_IR_Symbol, IR_Initializer *: LIST_TYPE_IR_Initializer, IR_Statement *: LIST_TYPE_IR_Statement, IR_Param *: LIST_TYPE_IR_Param, IR_ExternDecl *: LIST_TYPE_IR_ExternDecl, IR_EnumItem *: LIST_TYPE_IR_EnumItem, IR_StructUnionDecl *: LIST_TYPE_IR_StructUnionDecl, IR_Decl *: LIST_TYPE_IR_Decl, IR_Expression *: LIST_TYPE_IR_Expression, IR_Type *: LIST_TYPE_IR_Type));
     ListNode *n = tokens->head;
     while (n != ((void *)0)) {
         Token *first = (Token *)n->data;
-        list_append((result), (void *)(first), _Generic((first), string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_SpecifierQualifier *: LIST_TYPE_AST_SpecifierQualifier, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol));
+        list_append((result), (void *)(first), _Generic((first), string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol, IR_Symbol *: LIST_TYPE_IR_Symbol, IR_Initializer *: LIST_TYPE_IR_Initializer, IR_Statement *: LIST_TYPE_IR_Statement, IR_Param *: LIST_TYPE_IR_Param, IR_ExternDecl *: LIST_TYPE_IR_ExternDecl, IR_EnumItem *: LIST_TYPE_IR_EnumItem, IR_StructUnionDecl *: LIST_TYPE_IR_StructUnionDecl, IR_Decl *: LIST_TYPE_IR_Decl, IR_Expression *: LIST_TYPE_IR_Expression, IR_Type *: LIST_TYPE_IR_Type));
         ListNode *end = n;
         size_t value_len = 0;
         size_t data_len = 0;
@@ -748,28 +651,28 @@ static List_Token *splice_adjacent_string(List_Token *tokens) {
     return result;
 }
 List_Token *pp_to_tokens(List_ppToken *pp_tokens) {
-    List_Token *tokens = list_create(_Generic((Token *)0, string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_SpecifierQualifier *: LIST_TYPE_AST_SpecifierQualifier, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol));
+    List_Token *tokens = list_create(_Generic((Token *)0, string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol, IR_Symbol *: LIST_TYPE_IR_Symbol, IR_Initializer *: LIST_TYPE_IR_Initializer, IR_Statement *: LIST_TYPE_IR_Statement, IR_Param *: LIST_TYPE_IR_Param, IR_ExternDecl *: LIST_TYPE_IR_ExternDecl, IR_EnumItem *: LIST_TYPE_IR_EnumItem, IR_StructUnionDecl *: LIST_TYPE_IR_StructUnionDecl, IR_Decl *: LIST_TYPE_IR_Decl, IR_Expression *: LIST_TYPE_IR_Expression, IR_Type *: LIST_TYPE_IR_Type));
     for (List *t__l = (pp_tokens); t__l != ((void *)0) && t__l->head != ((void *)0); t__l = ((void *)0))
         for (ListNode *t__n = t__l->head; t__n != ((void *)0); t__n = t__n->next)
             for (ppToken *t = (ppToken *)t__n->data; t != ((void *)0); t = ((void *)0)) {
                 switch (t->type) {
                 case PP_IDENTIFIER:
-                    list_append((tokens), (void *)(create_token(TOKEN_IDENTIFIER, t)), _Generic((create_token(TOKEN_IDENTIFIER, t)), string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_SpecifierQualifier *: LIST_TYPE_AST_SpecifierQualifier, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol));
+                    list_append((tokens), (void *)(create_token(TOKEN_IDENTIFIER, t)), _Generic((create_token(TOKEN_IDENTIFIER, t)), string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol, IR_Symbol *: LIST_TYPE_IR_Symbol, IR_Initializer *: LIST_TYPE_IR_Initializer, IR_Statement *: LIST_TYPE_IR_Statement, IR_Param *: LIST_TYPE_IR_Param, IR_ExternDecl *: LIST_TYPE_IR_ExternDecl, IR_EnumItem *: LIST_TYPE_IR_EnumItem, IR_StructUnionDecl *: LIST_TYPE_IR_StructUnionDecl, IR_Decl *: LIST_TYPE_IR_Decl, IR_Expression *: LIST_TYPE_IR_Expression, IR_Type *: LIST_TYPE_IR_Type));
                     break;
                 case PP_NUMBER:
-                    list_append((tokens), (void *)(number_token(t)), _Generic((number_token(t)), string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_SpecifierQualifier *: LIST_TYPE_AST_SpecifierQualifier, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol));
+                    list_append((tokens), (void *)(number_token(t)), _Generic((number_token(t)), string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol, IR_Symbol *: LIST_TYPE_IR_Symbol, IR_Initializer *: LIST_TYPE_IR_Initializer, IR_Statement *: LIST_TYPE_IR_Statement, IR_Param *: LIST_TYPE_IR_Param, IR_ExternDecl *: LIST_TYPE_IR_ExternDecl, IR_EnumItem *: LIST_TYPE_IR_EnumItem, IR_StructUnionDecl *: LIST_TYPE_IR_StructUnionDecl, IR_Decl *: LIST_TYPE_IR_Decl, IR_Expression *: LIST_TYPE_IR_Expression, IR_Type *: LIST_TYPE_IR_Type));
                     break;
                 case PP_CHAR:
-                    list_append((tokens), (void *)(char_token(t)), _Generic((char_token(t)), string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_SpecifierQualifier *: LIST_TYPE_AST_SpecifierQualifier, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol));
+                    list_append((tokens), (void *)(char_token(t)), _Generic((char_token(t)), string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol, IR_Symbol *: LIST_TYPE_IR_Symbol, IR_Initializer *: LIST_TYPE_IR_Initializer, IR_Statement *: LIST_TYPE_IR_Statement, IR_Param *: LIST_TYPE_IR_Param, IR_ExternDecl *: LIST_TYPE_IR_ExternDecl, IR_EnumItem *: LIST_TYPE_IR_EnumItem, IR_StructUnionDecl *: LIST_TYPE_IR_StructUnionDecl, IR_Decl *: LIST_TYPE_IR_Decl, IR_Expression *: LIST_TYPE_IR_Expression, IR_Type *: LIST_TYPE_IR_Type));
                     break;
                 case PP_STRING:
-                    list_append((tokens), (void *)(string_token(t)), _Generic((string_token(t)), string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_SpecifierQualifier *: LIST_TYPE_AST_SpecifierQualifier, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol));
+                    list_append((tokens), (void *)(string_token(t)), _Generic((string_token(t)), string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol, IR_Symbol *: LIST_TYPE_IR_Symbol, IR_Initializer *: LIST_TYPE_IR_Initializer, IR_Statement *: LIST_TYPE_IR_Statement, IR_Param *: LIST_TYPE_IR_Param, IR_ExternDecl *: LIST_TYPE_IR_ExternDecl, IR_EnumItem *: LIST_TYPE_IR_EnumItem, IR_StructUnionDecl *: LIST_TYPE_IR_StructUnionDecl, IR_Decl *: LIST_TYPE_IR_Decl, IR_Expression *: LIST_TYPE_IR_Expression, IR_Type *: LIST_TYPE_IR_Type));
                     break;
                 case PP_SYMBOL:
-                    list_append((tokens), (void *)(create_token(TOKEN_SYMBOL, t)), _Generic((create_token(TOKEN_SYMBOL, t)), string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_SpecifierQualifier *: LIST_TYPE_AST_SpecifierQualifier, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol));
+                    list_append((tokens), (void *)(create_token(TOKEN_SYMBOL, t)), _Generic((create_token(TOKEN_SYMBOL, t)), string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol, IR_Symbol *: LIST_TYPE_IR_Symbol, IR_Initializer *: LIST_TYPE_IR_Initializer, IR_Statement *: LIST_TYPE_IR_Statement, IR_Param *: LIST_TYPE_IR_Param, IR_ExternDecl *: LIST_TYPE_IR_ExternDecl, IR_EnumItem *: LIST_TYPE_IR_EnumItem, IR_StructUnionDecl *: LIST_TYPE_IR_StructUnionDecl, IR_Decl *: LIST_TYPE_IR_Decl, IR_Expression *: LIST_TYPE_IR_Expression, IR_Type *: LIST_TYPE_IR_Type));
                     break;
                 case PP_EOF:
-                    list_append((tokens), (void *)(create_token(TOKEN_EOF, t)), _Generic((create_token(TOKEN_EOF, t)), string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_SpecifierQualifier *: LIST_TYPE_AST_SpecifierQualifier, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol));
+                    list_append((tokens), (void *)(create_token(TOKEN_EOF, t)), _Generic((create_token(TOKEN_EOF, t)), string: LIST_TYPE_string, ppToken *: LIST_TYPE_ppToken, ppMacro *: LIST_TYPE_ppMacro, ppCondFrame *: LIST_TYPE_ppCondFrame, List_ppToken *: LIST_TYPE_List_ppToken, Token *: LIST_TYPE_Token, AST_ExternDecl *: LIST_TYPE_AST_ExternDecl, AST_DeclSpec *: LIST_TYPE_AST_DeclSpec, AST_InitDecl *: LIST_TYPE_AST_InitDecl, AST_ParamDecl *: LIST_TYPE_AST_ParamDecl, AST_StructDecl *: LIST_TYPE_AST_StructDecl, AST_Enumerator *: LIST_TYPE_AST_Enumerator, AST_InitializerItem *: LIST_TYPE_AST_InitializerItem, AST_Designator *: LIST_TYPE_AST_Designator, AST_StructDeclarator *: LIST_TYPE_AST_StructDeclarator, AST_DeclStmt *: LIST_TYPE_AST_DeclStmt, AST_AssignmentExpression *: LIST_TYPE_AST_AssignmentExpression, AST_GenericAssociation *: LIST_TYPE_AST_GenericAssociation, AST_TypeName *: LIST_TYPE_AST_TypeName, AST_Symbol *: LIST_TYPE_AST_Symbol, IR_Symbol *: LIST_TYPE_IR_Symbol, IR_Initializer *: LIST_TYPE_IR_Initializer, IR_Statement *: LIST_TYPE_IR_Statement, IR_Param *: LIST_TYPE_IR_Param, IR_ExternDecl *: LIST_TYPE_IR_ExternDecl, IR_EnumItem *: LIST_TYPE_IR_EnumItem, IR_StructUnionDecl *: LIST_TYPE_IR_StructUnionDecl, IR_Decl *: LIST_TYPE_IR_Decl, IR_Expression *: LIST_TYPE_IR_Expression, IR_Type *: LIST_TYPE_IR_Type));
                     return splice_adjacent_string(tokens);
                 case PP_OTHER:
                 case PP_PLACE_MARKER:
