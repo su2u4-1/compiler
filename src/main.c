@@ -1,10 +1,9 @@
 #include "file.h"
 #include "lexer.h"
-#include "lib.h"
 #include "output.h"
 #include "parser.h"
 #include "preprocessor.h"
-#include "target.h"
+#include "semantic.h"
 
 /*
 <exe> <source_files> [-o <output_file>] [-I<dir>...] [output option...]
@@ -16,6 +15,8 @@ output option (can be combined, each writes <output_file> with its own extension
     -tc: render tokens to code    -> .tok.c
     -a : output AST               -> .ast
     -ac: render AST to code       -> .ast.c
+    -i : output IR                -> .ir
+    -ic: render IR to code        -> .ir.c
 */
 
 typedef struct Options {
@@ -28,6 +29,8 @@ typedef struct Options {
     bool tc;
     bool a;
     bool ac;
+    bool i;
+    bool ic;
 } Options;
 
 static bool parse_args(int argc, char* argv[], Options* opt) {
@@ -61,6 +64,8 @@ static bool parse_args(int argc, char* argv[], Options* opt) {
             else if (strcmp(arg, "-tc") == 0) opt->tc = true;
             else if (strcmp(arg, "-a") == 0) opt->a = true;
             else if (strcmp(arg, "-ac") == 0) opt->ac = true;
+            else if (strcmp(arg, "-i") == 0) opt->i = true;
+            else if (strcmp(arg, "-ic") == 0) opt->ic = true;
             else {
                 fprintf(stderr, "[Error] at <main>: Unknown option: %s\n", arg);
                 return false;
@@ -108,7 +113,7 @@ static bool compile(Options* opt, string source_path, bool multi) {
     // parse
     Parser* parser = create_parser(tokens, source_path);
     AST_TU* tu = parse_parser(parser);
-    // TODO: warn on empty translation unit
+    if (tu == NULL) return false;  // empty translation unit
     if (parser->error_count > 0) {
         fprintf(stderr, "[Error] %s: Parsing failed with %d error(s).\n", source_path, parser->error_count);
         return false;
@@ -116,8 +121,16 @@ static bool compile(Options* opt, string source_path, bool multi) {
     if (opt->a) output_ast(out_name(".ast"), tu);
     if (opt->ac) print_ast(out_name(".ast.c"), tu);
 
-    // TODO: semantic_analyze and codegen
-    // TODO: output IR
+    // semantic
+    IR_TU* ir = semantic_analyze(tu);
+    if (ir->error_count > 0) {
+        fprintf(stderr, "[Error] %s: Semantic analysis failed with %d error(s).\n", source_path, ir->error_count);
+        return false;
+    }
+    if (opt->i) output_ir(out_name(".ir"), ir);
+    if (opt->ic) print_ir(out_name(".ir.c"), ir);
+
+    // TODO: codegen
     return true;
 }
 

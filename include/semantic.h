@@ -344,6 +344,7 @@ struct IR_TU {
     IR_Scope* global_scope;
     list(IR_Symbol*) static_vars;
     string filename;
+    int error_count;
 };
 
 typedef struct Semantic {

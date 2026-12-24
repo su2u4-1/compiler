@@ -1360,3 +1360,17 @@ void print_ast(string filename, AST_TU* tu) {
     }
     fclose(out);
 }
+
+void output_ir(string filename, IR_TU* tu) {
+    FILE* out = open_file(filename);
+    if (out == NULL) return;
+    if (tu == NULL) fputs("// error IR: NULL\n", out);
+    fputs("// TODO: output IR\n", out);
+}
+
+void print_ir(string filename, IR_TU* tu) {
+    FILE* out = open_file(filename);
+    if (out == NULL) return;
+    if (tu == NULL) fputs("// error IR: NULL\n", out);
+    fputs("// TODO: print IR\n", out);
+}

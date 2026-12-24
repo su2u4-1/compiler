@@ -1346,7 +1346,14 @@ IR_TU* semantic_analyze(AST_TU* ast) {
     assert(ast->extern_decls != NULL);
 
     IR_TU* tu = create_struct(IR_TU);
-    *tu = (IR_TU){.token = ast->token, .extern_decls = create_list(IR_ExternDecl*), .global_scope = create_scope(NULL, SCOPE_FILE), .static_vars = create_list(IR_Symbol*), .filename = ast->filename};
+    *tu = (IR_TU){
+        .token = ast->token,
+        .extern_decls = create_list(IR_ExternDecl*),
+        .global_scope = create_scope(NULL, SCOPE_FILE),
+        .static_vars = create_list(IR_Symbol*),
+        .filename = ast->filename,
+        .error_count = 0,
+    };
     Semantic* ctx = create_struct(Semantic);
     *ctx = (Semantic){.tu = tu, .func = NULL, .scope = tu->global_scope, .error_count = 0};
     foreach (AST_ExternDecl*, extern_decl, ast->extern_decls)
@@ -1371,6 +1378,6 @@ IR_TU* semantic_analyze(AST_TU* ast) {
             symbol->is_tentative = false;
         }
     }
-    // TODO: pass error_count to the caller
+    tu->error_count = ctx->error_count;
     return tu;
 }

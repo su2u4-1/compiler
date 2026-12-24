@@ -1326,5 +1326,9 @@ AST_TU* parse_parser(Parser* parser) {
             get(parser);
         t = peek(parser);
     }
+    if (list_empty(tu->extern_decls)) {
+        parser_warn("Empty translation unit", peek(parser));
+        return NULL;
+    }
     return tu;
 }
