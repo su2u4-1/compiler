@@ -1,0 +1,81 @@
+#ifndef TARGET_RISCV64_H
+#define TARGET_RISCV64_H
+
+// RV64 Linux, LP64D ABI
+
+// 1: IEEE 754 binary64, 2: x87 80-bit extended, 3: IEEE 754 binary128
+#define LONG_DOUBLE_MODE 3
+// 64: IEEE 754 binary64, 80: x87 80-bit extended, 128: IEEE 754 binary128
+#define LONG_DOUBLE_BITS 128
+
+#define TARGET_FLT_MANT_DIG 24
+#define TARGET_FLT_MAX_EXP 128
+#define TARGET_DOUBLE_MANT_DIG 53
+#define TARGET_DOUBLE_MAX_EXP 1024
+#define TARGET_LONG_DOUBLE_MANT_DIG 113
+#define TARGET_LONG_DOUBLE_MAX_EXP 16384
+
+#define CHAR_IS_SIGNED 0
+#define TARGET_IS_BIG_ENDIAN 0
+
+// TODO: this is a placeholder for target-specific definitions. In a real implementation, these would be determined based on the target architecture and platform.
+#define DEFAULT_INCLUDE_PATHS {"TODO"}  // TODO
+#define COUNT_OF_DEFAULT_INCLUDE_PATHS 1
+#define DEFAULT_DEFINES {"TODO"}  // TODO
+#define COUNT_OF_DEFAULT_DEFINES 1
+
+#define VOID_SIZE 0
+#define CHAR_SIZE 1
+#define SIGNED_CHAR_SIZE 1
+#define UNSIGNED_CHAR_SIZE 1
+#define SHORT_SIZE 2
+#define UNSIGNED_SHORT_SIZE 2
+#define INT_SIZE 4
+#define UNSIGNED_INT_SIZE 4
+#define LONG_SIZE 8
+#define UNSIGNED_LONG_SIZE 8
+#define LONG_LONG_SIZE 8
+#define UNSIGNED_LONG_LONG_SIZE 8
+#define FLOAT_SIZE 4
+#define DOUBLE_SIZE 8
+#define LONG_DOUBLE_SIZE 16
+#define BOOL_SIZE 1
+#define POINTER_SIZE 8
+#define SIZE_T_SIZE 8
+#define PTRDIFF_SIZE 8
+#define ENUM_SIZE 4
+
+#define VOID_ALIGN 0
+#define CHAR_ALIGN 1
+#define SIGNED_CHAR_ALIGN 1
+#define UNSIGNED_CHAR_ALIGN 1
+#define SHORT_ALIGN 2
+#define UNSIGNED_SHORT_ALIGN 2
+#define INT_ALIGN 4
+#define UNSIGNED_INT_ALIGN 4
+#define LONG_ALIGN 8
+#define UNSIGNED_LONG_ALIGN 8
+#define LONG_LONG_ALIGN 8
+#define UNSIGNED_LONG_LONG_ALIGN 8
+#define FLOAT_ALIGN 4
+#define DOUBLE_ALIGN 8
+#define LONG_DOUBLE_ALIGN 16
+#define BOOL_ALIGN 1
+#define POINTER_ALIGN 8
+#define ENUM_ALIGN 4
+
+#define FLOAT_COMPLEX_SIZE 8
+#define DOUBLE_COMPLEX_SIZE 16
+#define LONG_DOUBLE_COMPLEX_SIZE 32
+#define FLOAT_COMPLEX_ALIGN 4
+#define DOUBLE_COMPLEX_ALIGN 8
+#define LONG_DOUBLE_COMPLEX_ALIGN 16
+
+#define FLOAT_IMAGINARY_SIZE 4
+#define DOUBLE_IMAGINARY_SIZE 8
+#define LONG_DOUBLE_IMAGINARY_SIZE 16
+#define FLOAT_IMAGINARY_ALIGN 4
+#define DOUBLE_IMAGINARY_ALIGN 8
+#define LONG_DOUBLE_IMAGINARY_ALIGN 16
+
+#endif  // TARGET_RISCV64_H
