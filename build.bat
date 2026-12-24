@@ -1,7 +1,17 @@
 @echo off
 setlocal enabledelayedexpansion
 
+rem usage: build.bat [riscv64|host], default is riscv64
+set "TARGET=%~1"
+if "%TARGET%"=="" set "TARGET=riscv64"
+
 set "OTHER_FLAG=-Wall -Wextra"
+if "%TARGET%"=="riscv64" (
+    set "OTHER_FLAG=!OTHER_FLAG! -DTARGET_RISCV64"
+) else if not "%TARGET%"=="host" (
+    echo Unknown target "%TARGET%", expected riscv64 or host.
+    exit /b 1
+)
 set "FLAG_OPTIMIZE=-O0 -g"
 set "SRCDIR=src"
 set "INCDIR=include"

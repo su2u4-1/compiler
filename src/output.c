@@ -1366,6 +1366,7 @@ void output_ir(string filename, IR_TU* tu) {
     if (out == NULL) return;
     if (tu == NULL) fputs("// error IR: NULL\n", out);
     fputs("// TODO: output IR\n", out);
+    fclose(out);
 }
 
 void print_ir(string filename, IR_TU* tu) {
@@ -1373,4 +1374,5 @@ void print_ir(string filename, IR_TU* tu) {
     if (out == NULL) return;
     if (tu == NULL) fputs("// error IR: NULL\n", out);
     fputs("// TODO: print IR\n", out);
+    fclose(out);
 }

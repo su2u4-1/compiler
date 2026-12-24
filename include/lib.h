@@ -121,6 +121,7 @@ enum {
     LIST_TYPE_IR_Decl,
     LIST_TYPE_IR_Expression,
     LIST_TYPE_IR_Type,
+    LIST_TYPE_Instruction,
 };
 typedef struct Token Token;
 typedef struct ppToken ppToken;
@@ -151,6 +152,7 @@ typedef struct IR_StructUnionDecl IR_StructUnionDecl;
 typedef struct IR_Decl IR_Decl;
 typedef struct IR_Expression IR_Expression;
 typedef struct IR_Type IR_Type;
+typedef struct Instruction Instruction;
 // clang-format off
 #define TYPE_TABLE string: LIST_TYPE_string,  \
         ppToken*: LIST_TYPE_ppToken,  \
@@ -181,7 +183,8 @@ typedef struct IR_Type IR_Type;
         IR_StructUnionDecl*: LIST_TYPE_IR_StructUnionDecl,  \
         IR_Decl*: LIST_TYPE_IR_Decl,  \
         IR_Expression*: LIST_TYPE_IR_Expression,  \
-        IR_Type*: LIST_TYPE_IR_Type
+        IR_Type*: LIST_TYPE_IR_Type, \
+        Instruction*: LIST_TYPE_Instruction
 // clang-format on
 typedef List* List_string;
 typedef List List_ppToken;
@@ -213,6 +216,7 @@ typedef List List_IR_StructUnionDecl;
 typedef List List_IR_Decl;
 typedef List List_IR_Expression;
 typedef List List_IR_Type;
+typedef List List_Instruction;
 
 #define list_concat(T) List_##T
 #define list(T) list_concat(T)

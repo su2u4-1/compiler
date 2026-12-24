@@ -41,9 +41,12 @@ typedef enum {
 
 struct IR_Symbol {
     Token* token;  // location of first declaration
-    string name;
-    IR_SymbolKind kind;
     IR_Type* type;
+    Instruction* label;  // for label symbol, set by codegen
+    string name;
+    uintmax_t align;  // from _Alignas, 0 if not specified
+    intmax_t enum_value;
+    IR_SymbolKind kind;
     IR_Linkage linkage;
     bool is_static_storage;
     bool is_register;  // not allow address-of `&`
@@ -52,8 +55,6 @@ struct IR_Symbol {
     bool is_inline;
     bool is_noreturn;
     bool is_thread_local;
-    uintmax_t align;  // from _Alignas, 0 if not specified
-    intmax_t enum_value;
 };
 
 typedef enum {
@@ -177,6 +178,7 @@ struct IR_Statement {
         IR_Expression* return_expr;
         IR_Decl* decl;
     } stmt;
+    Instruction* label;  // for case and default, set by codegen
     enum {
         IR_STMT_COMPOUND,
         IR_STMT_EXPRESSION,
