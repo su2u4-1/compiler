@@ -46,6 +46,7 @@ struct IR_Symbol {
     string name;
     uintmax_t align;  // from _Alignas, 0 if not specified
     intmax_t enum_value;
+    size_t stack_offset;  // s0 - stack_offset, set by codegen
     IR_SymbolKind kind;
     IR_Linkage linkage;
     bool is_static_storage;
@@ -360,5 +361,7 @@ typedef struct Semantic {
 } Semantic;
 
 IR_TU* semantic_analyze(AST_TU* ast);
+uintmax_t get_type_size(IR_Type* type);
+uintmax_t get_type_align(IR_Type* type);
 
 #endif  // SEMANTIC_H

@@ -22,61 +22,219 @@ static Instruction* generate_label(void) {
     return inst;
 }
 
+static void handle_expression(list(Instruction*) instructions, IR_Expression* expr);
+static void handle_initializer(list(Instruction*) instructions, list(IR_Initializer*) initializers, IR_Symbol* symbol);
+static void handle_statement(list(Instruction*) instructions, IR_Statement* stmt);
+
+static void get_address(list(Instruction*) instructions, IR_Expression* expr) {
+    assert(instructions != NULL);
+    assert(expr != NULL);
+
+    switch ((int)expr->expr_type) {
+        case EXPR_VAR:
+            // I register = address of symbol
+            return;
+        case EXPR_MEMBER:
+            get_address(instructions, expr->expr.member.obj);
+            // I register += member->offset
+            return;
+        case EXPR_COMPOUND_LITERAL:
+            handle_initializer(instructions, expr->expr.compound_literal.init_list, expr->expr.compound_literal.memory);
+            // I register = address of memory
+            return;
+        case EXPR_PREFIX:
+            if (expr->expr.prefix.op == SYMBOL_MUL) {
+                handle_expression(instructions, expr->expr.prefix.expr);
+                return;
+            }
+            break;
+        default: break;
+    }
+    handle_expression(instructions, expr);
+}
+
+static void read_value(list(Instruction*) instructions, IR_Type* type) {
+    assert(instructions != NULL);
+    assert(type != NULL);
+
+    if (type->type_kind == TYPE_STRUCT || type->type_kind == TYPE_UNION || type->type_kind == TYPE_ARRAY || type->type_kind == TYPE_FUNCTION) return;
+    // TODO: bit-field
+    // TODO: implement function
+    // other: I/F register = value at the address
+}
+
+static void handle_initializer(list(Instruction*) instructions, list(IR_Initializer*) initializers, IR_Symbol* symbol) {
+    assert(instructions != NULL);
+    assert(initializers != NULL);
+    assert(symbol != NULL);
+    // TODO: implement function
+}
+
+static uintmax_t get_element_type_size(IR_Type* pointer) {
+    assert(pointer != NULL);
+    assert(pointer->type_kind == TYPE_POINTER);
+
+    if (pointer->type.pointer_type->type_kind == TYPE_VOID)
+        return 1;
+    return get_type_size(pointer->type.pointer_type);
+}
+
 static void handle_expression(list(Instruction*) instructions, IR_Expression* expr) {
+    assert(instructions != NULL);
     assert(expr != NULL);
 
     switch (expr->expr_type) {
-        case EXPR_VAR:  // var
-            expr->expr.symbol;
+        case EXPR_VAR:
+        case EXPR_MEMBER:
+        case EXPR_COMPOUND_LITERAL:
+            get_address(instructions, expr);
+            read_value(instructions, expr->type);
             break;
-        case EXPR_STRING:  // string
+        case EXPR_PREFIX:
+            if (expr->expr.prefix.op == SYMBOL_MUL) {
+                get_address(instructions, expr);
+                read_value(instructions, expr->type);
+            } else if (expr->expr.prefix.op == SYMBOL_BITWISE_AND) {
+                get_address(instructions, expr->expr.prefix.expr);
+            } else if (expr->expr.prefix.op == SYMBOL_INCREMENT || expr->expr.prefix.op == SYMBOL_DECREMENT) {
+                get_address(instructions, expr->expr.prefix.expr);
+                // address = result
+                read_value(instructions, expr->expr.prefix.expr->type);
+                uintmax_t size = 1;
+                if (expr->expr.prefix.expr->type->type_kind == TYPE_POINTER)
+                    size = get_element_type_size(expr->expr.prefix.expr->type);
+                // result = result +/- size
+                // address <- result
+            } else {
+                handle_expression(instructions, expr->expr.prefix.expr);
+                // result = op result
+                // op: - ~ !
+            }
+            break;
+        case EXPR_STRING:
             expr->expr.string_literal;
+            // set string literal to constant
+            // set I register = string pointer
             break;
-        case EXPR_CONSTANT_INT:  // constant int
+        case EXPR_CONSTANT_INT:
             expr->expr.int_value;
+            // set I register = literal
             break;
-        case EXPR_CONSTANT_FLOAT:  // constant float
+        case EXPR_CONSTANT_FLOAT:
             expr->expr.float_value;
+            // set F register = literal
             break;
-        case EXPR_POSTFIX:  // postfix ++ --
-            expr->expr.postfix;
+        case EXPR_POSTFIX:
+            get_address(instructions, expr->expr.postfix.expr);
+            // address = result
+            read_value(instructions, expr->expr.postfix.expr->type);
+            uintmax_t size = 1;
+            if (expr->expr.postfix.expr->type->type_kind == TYPE_POINTER)
+                size = get_element_type_size(expr->expr.postfix.expr->type);
+            // address <- result +/- size
             break;
-        case EXPR_PREFIX:  // & * - ~ ! prefix ++ --
-            expr->expr.prefix;
+        case EXPR_BINARY:
+            handle_expression(instructions, expr->expr.binary.left);
+            if (expr->expr.binary.op == SYMBOL_LOGICAL_OR || expr->expr.binary.op == SYMBOL_LOGICAL_AND) {
+                // result = bool(result)
+                Instruction* L_end = generate_label();
+                if (expr->expr.binary.op == SYMBOL_LOGICAL_OR) {
+                    // if cond: jump L_end
+                } else {
+                    // if !cond: jump L_end
+                }
+                handle_expression(instructions, expr->expr.binary.right);
+                // result = bool(result)
+                append(instructions, L_end);
+            } else {
+                // push result (value)
+                handle_expression(instructions, expr->expr.binary.right);
+                // pop to value
+                bool l_is_pointer = expr->expr.binary.left->type->type_kind == TYPE_POINTER;
+                bool r_is_pointer = expr->expr.binary.right->type->type_kind == TYPE_POINTER;
+                if ((expr->expr.binary.op == SYMBOL_ADD || expr->expr.binary.op == SYMBOL_SUB) && (l_is_pointer || r_is_pointer)) {
+                    if (l_is_pointer && !r_is_pointer) {
+                        uintmax_t size = get_element_type_size(expr->expr.binary.left->type);
+                        // result = result * size
+                    } else if (!l_is_pointer && r_is_pointer) {
+                        uintmax_t size = get_element_type_size(expr->expr.binary.right->type);
+                        // value = value * size
+                    }
+                    // result = value +/- result
+                    if (l_is_pointer && r_is_pointer) {
+                        assert(expr->expr.binary.op == SYMBOL_SUB);
+                        uintmax_t size = get_element_type_size(expr->expr.binary.left->type);
+                        // result = result / size
+                    }
+                } else {
+                    // result = value op result
+                    // op: + - * / % << >> < > <= >= == != & ^ |
+                }
+            }
             break;
-        case EXPR_BINARY:  // + - * / % << >> < > <= >= == != & ^ | && ||
-            expr->expr.binary;
-            break;
-        case EXPR_ASSIGN:  // = += -= *= /= %= <<= >>= &= ^= |=
-            expr->expr.assign;
+        case EXPR_ASSIGN:
+            handle_expression(instructions, expr->expr.assign.right);
+            // push result (value)
+            get_address(instructions, expr->expr.assign.left);
+            if (expr->expr.assign.op != SYMBOL_ASSIGN) {
+                // push result (address)
+                read_value(instructions, expr->expr.assign.left->type);
+                // pop to address
+                // pop to value
+                if ((expr->expr.assign.op == SYMBOL_ADD_ASSIGN || expr->expr.assign.op == SYMBOL_SUB_ASSIGN) && expr->expr.assign.left->type->type_kind == TYPE_POINTER) {
+                    uintmax_t size = get_element_type_size(expr->expr.assign.left->type);
+                    // value = value * size
+                } else if (expr->expr.assign.op != SYMBOL_L_SHIFT_ASSIGN && expr->expr.assign.op != SYMBOL_R_SHIFT_ASSIGN) {
+                    // result cast to right-side type
+                }
+                // result = result op value
+                // op: += -= *= /= %= <<= >>= &= ^= |=
+            } else {
+                // address = result
+                // pop to value
+                // result = value
+            }
+            // result cast to left-side type
+            // address <- result
             break;
         case EXPR_CONDITIONAL:  // ? :
-            expr->expr.conditional;
+            handle_expression(instructions, expr->expr.conditional.cond_expr);
+            Instruction* L_then = generate_label();
+            Instruction* L_end = generate_label();
+            // if cond: jump L_then
+            handle_expression(instructions, expr->expr.conditional.false_expr);
+            // jump L_end
+            append(instructions, L_then);
+            handle_expression(instructions, expr->expr.conditional.true_expr);
+            append(instructions, L_end);
             break;
-        case EXPR_COMMA:  // ,
-            expr->expr.comma_exprs;
+        case EXPR_COMMA:
+            foreach (IR_Expression*, e, expr->expr.comma_exprs)
+                handle_expression(instructions, e);
             break;
-        case EXPR_CAST:  // (type)
-            expr->expr.cast;
+        case EXPR_CAST:
+            handle_expression(instructions, expr->expr.cast);
+            // result = convert result from expr->expr.cast->type to expr->type
             break;
-        case EXPR_CALL:  // callee(args)
-            expr->expr.call;
-            break;
-        case EXPR_MEMBER:  // obj.member
-            expr->expr.member;
-            break;
-        case EXPR_COMPOUND_LITERAL:  // (type) { init_list }
-            expr->expr.compound_literal;
+        case EXPR_CALL:
+            foreach (IR_Expression*, arg, expr->expr.call.args) {
+                handle_expression(instructions, arg);
+                // push result
+            }
+            handle_expression(instructions, expr->expr.call.callee);
+            // move result to callee
+            // set argument register
+            // call callee
             break;
         default: assert(false);
     }
 }
 
-static void handle_statement(list(Instruction*) instructions, IR_Statement* stmt);
-
 static void handle_while(list(Instruction*) instructions, IR_Expression* cond, IR_Statement* body, bool is_do_while) {
+    assert(instructions != NULL);
     assert(cond != NULL);
     assert(body != NULL);
+
     Instruction* L_start = generate_label();
     Instruction* L_end = generate_label();
     append(break_stack, L_end);
@@ -101,6 +259,9 @@ static void handle_while(list(Instruction*) instructions, IR_Expression* cond, I
 }
 
 static void handle_for(list(Instruction*) instructions, IR_Expression* cond, IR_Expression* incr, IR_Statement* body) {
+    assert(instructions != NULL);
+    assert(body != NULL);
+
     Instruction* L_start = generate_label();
     Instruction* L_end = generate_label();
     Instruction* L_continue = generate_label();
@@ -122,8 +283,10 @@ static void handle_for(list(Instruction*) instructions, IR_Expression* cond, IR_
 }
 
 static void handle_if(list(Instruction*) instructions, IR_Expression* cond, IR_Statement* then, IR_Statement* else_) {
+    assert(instructions != NULL);
     assert(cond != NULL);
     assert(then != NULL);
+
     Instruction* L_then = generate_label();
     Instruction* L_end = generate_label();
     handle_expression(instructions, cond);
@@ -137,6 +300,10 @@ static void handle_if(list(Instruction*) instructions, IR_Expression* cond, IR_S
 }
 
 static void handle_switch(list(Instruction*) instructions, IR_Expression* cond, IR_Statement* body, list(IR_Statement*) cases, IR_Statement* default_) {
+    assert(instructions != NULL);
+    assert(cond != NULL);
+    assert(body != NULL);
+
     Instruction* L_end = generate_label();
     append(break_stack, L_end);
     handle_expression(instructions, cond);
@@ -158,6 +325,7 @@ static void handle_switch(list(Instruction*) instructions, IR_Expression* cond, 
 }
 
 static void handle_statement(list(Instruction*) instructions, IR_Statement* stmt) {
+    assert(instructions != NULL);
     assert(stmt != NULL);
 
     switch (stmt->stmt_type) {
@@ -237,6 +405,7 @@ static void handle_statement(list(Instruction*) instructions, IR_Statement* stmt
 }
 
 static void handle_function(list(Instruction*) instructions, IR_FuncDef* func_def) {
+    assert(instructions != NULL);
     assert(func_def != NULL);
 
     foreach (IR_Statement*, stmt, func_def->body->statements) {

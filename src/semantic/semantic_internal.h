@@ -66,8 +66,6 @@ IR_Expression* convert_for_assignment(Semantic* ctx, IR_Expression* expr, IR_Typ
 ListNode* find_member(list(IR_StructUnionDecl*) members, string name);
 IR_StructUnionDecl* find_duplicate_member(list(IR_StructUnionDecl*) outer, list(IR_StructUnionDecl*) inner);
 void convert_init_tree(InitNode* tree, bool has_base, list(IR_Initializer*) result);
-uintmax_t get_type_size(IR_Type* type);
-uintmax_t get_type_align(IR_Type* type);
 InitNode* create_init_tree(IR_Type* type);
 
 // stmt & expr
