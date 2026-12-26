@@ -10,6 +10,7 @@ static bool has_error = false;
 static size_t label_counter = 0;
 static list(Instruction*) continue_stack = NULL;
 static list(Instruction*) break_stack = NULL;
+static Instruction* func_end_label = NULL;
 
 static Instruction* generate_label(void) {
     Instruction* inst = create_struct(Instruction);
@@ -67,9 +68,30 @@ static void handle_initializer(list(Instruction*) instructions, list(IR_Initiali
     assert(instructions != NULL);
     assert(initializers != NULL);
     assert(symbol != NULL);
-    // TODO: implement function
-}
 
+    IR_TypeKind kind = symbol->type->type_kind;
+    if (kind == TYPE_ARRAY || kind == TYPE_STRUCT || kind == TYPE_UNION) {
+        // set symbol memory to 0
+    }
+    foreach (IR_Initializer*, init, initializers) {
+        // address = start of stack - symbol->stack_offset + init->offset
+        if (init->expr == NULL) {
+            // clear init->size bytes at address to 0
+            continue;
+        }
+        kind = init->expr->type->type_kind;
+        handle_expression(instructions, init->expr);
+        if (init->bitfield_size > 0) {
+            // TODO: bit-field
+        } else if (kind == TYPE_ARRAY) {
+            // string: copy min(init->size, string length + 1) bytes from result to address
+        } else if (kind == TYPE_STRUCT || kind == TYPE_UNION) {
+            // copy init->size bytes from result to address
+        } else {
+            // address <- result
+        }
+    }
+}
 static uintmax_t get_element_type_size(IR_Type* pointer) {
     assert(pointer != NULL);
     assert(pointer->type_kind == TYPE_POINTER);
@@ -369,7 +391,8 @@ static void handle_statement(list(Instruction*) instructions, IR_Statement* stmt
             if (stmt->stmt.for_stmt.init_decls != NULL) {
                 foreach (IR_Decl*, decl, stmt->stmt.for_stmt.init_decls) {
                     assert(!decl->is_func_proto);
-                    // declare variable
+                    if (!decl->symbol->is_static_storage && decl->decl.initializer != NULL)
+                        handle_initializer(instructions, decl->decl.initializer, decl->symbol);
                 }
             } else if (stmt->stmt.for_stmt.init_expr != NULL)
                 handle_expression(instructions, stmt->stmt.for_stmt.init_expr);
@@ -394,11 +417,13 @@ static void handle_statement(list(Instruction*) instructions, IR_Statement* stmt
         case IR_STMT_RETURN:
             if (stmt->stmt.return_expr != NULL)
                 handle_expression(instructions, stmt->stmt.return_expr);
-            // return expr;
+            assert(func_end_label != NULL);
+            // jump L_end
             return;
         case IR_STMT_DECL:
             if (stmt->stmt.decl->is_func_proto) break;
-            // declare variable
+            if (!stmt->stmt.decl->symbol->is_static_storage && stmt->stmt.decl->decl.initializer != NULL)
+                handle_initializer(instructions, stmt->stmt.decl->decl.initializer, stmt->stmt.decl->symbol);
             break;
         default: assert(false);
     }
@@ -407,12 +432,53 @@ static void handle_statement(list(Instruction*) instructions, IR_Statement* stmt
 static void handle_function(list(Instruction*) instructions, IR_FuncDef* func_def) {
     assert(instructions != NULL);
     assert(func_def != NULL);
+    assert(func_end_label == NULL);
 
+    Instruction* L_start = create_struct(Instruction);
+    *L_start = (Instruction){.kind = INST_LABEL, .operand_count = 1, .operands[0].kind = OPERAND_LABEL, .operands[0].label = func_def->proto->name};
+    append(instructions, L_start);
+    func_end_label = generate_label();
+
+    size_t offset = 16;
+    foreach (IR_Param*, param, func_def->proto->params) {
+        if (param->symbol == NULL) continue;
+        uintmax_t align = param->symbol->align > 0 ? param->symbol->align : get_type_align(param->type);
+        offset += get_type_size(param->type);
+        offset = align_up(offset, align);
+        param->symbol->stack_offset = offset;
+    }
+    foreach (IR_Symbol*, symbol, func_def->locals) {
+        uintmax_t align = symbol->align > 0 ? symbol->align : get_type_align(symbol->type);
+        offset += get_type_size(symbol->type);
+        offset = align_up(offset, align);
+        symbol->stack_offset = offset;
+    }
+    offset = align_up(offset, 16);
+    // set memory
+    // save return address
+    // save caller start of stack
+    // set callee start of stack
+    foreach (IR_Param*, param, func_def->proto->params) {
+        if (param->symbol == NULL) continue;
+        // copy parameter from register to memory
+    }
     foreach (IR_Statement*, stmt, func_def->body->statements) {
         handle_statement(instructions, stmt);
     }
 
-    // TODO: add function context setup and teardown instructions (prologue and epilogue)
+    if (strncmp(func_def->proto->name, "main", 5) == 0) {
+        // result = 0;
+    }
+    append(instructions, func_end_label);
+    if (func_def->proto->return_type->type_kind == TYPE_STRUCT || func_def->proto->return_type->type_kind == TYPE_UNION) {
+        // TODO: copy result for return
+    }
+    // get return address
+    // restore caller start of stack
+    // free local memory
+    // jump return address
+
+    func_end_label = NULL;
 }
 
 bool generate_code(string filename, IR_TU* tu) {

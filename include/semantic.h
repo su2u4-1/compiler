@@ -5,6 +5,8 @@
 #include "lib.h"
 #include "target.h"
 
+#define align_up(v, a) (((v) + (a) - 1) / (a) * (a))
+
 typedef struct IR_Symbol IR_Symbol;
 typedef struct IR_Scope IR_Scope;
 

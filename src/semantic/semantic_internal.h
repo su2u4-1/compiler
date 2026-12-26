@@ -9,7 +9,6 @@
 #define semantic_warn(token, msg) report_error(ctx, (token), (msg), true)
 #define is_char_type(type_) ((type_)->type_kind == TYPE_CHAR || (type_)->type_kind == TYPE_S_CHAR || (type_)->type_kind == TYPE_U_CHAR)
 #define type_size(type_) (((type_)->type_kind == TYPE_STRUCT || (type_)->type_kind == TYPE_UNION) ? (type_)->type.struct_union_type->size : (type_)->size)
-#define align_up(v, a) (((v) + (a) - 1) / (a) * (a))
 #define is_arithmetic_type(type) (is_integer_type(type) || is_floating_type(type))
 #define is_scalar_type(type) (is_arithmetic_type(type) || (type)->type_kind == TYPE_POINTER)
 #define is_bitfield(e) ((e)->expr_type == EXPR_MEMBER && (e)->expr.member.member->bitfield_size >= 0)
